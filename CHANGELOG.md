@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### New Features
+
+- **Eight fixed-shape smooth activations: `SiLUActivation`, `SwishActivation`, `MishActivation`,
+  `SnakeActivation`, `RationalActivation`, `SinActivation`, `GaussianActivation` and
+  `GaborActivation`.** Each is a `ScalarActivation` on one `Real` argument, so `Dense(m, n, σ)`
+  applies it elementwise. The shape parameters are fixed: `SwishActivation(β = 2.0)` with a finite
+  `β > 0`, `SnakeActivation(α = 0.8)` with `0 < α < 1`, which keeps Snake strictly monotone, and
+  `GaborActivation(ω₀ = 2.0, s₀ = 0.7)` with finite positive values; a constructor throws an
+  `ArgumentError` for any other value. A shape parameter is converted to the precision of the
+  argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
+  value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
+  In `Float32` and `Float64` each value agrees with a 512-bit reference to
+  `4 eps(T) max(|σ(x)|, 1)`, and, except for `GaussianActivation` and `GaborActivation`, to a
+  relative `4 eps(T)` wherever the reference is a normal number. `RationalActivation` is evaluated in a form that does not overflow in
+  `Float32` at large `|x|`, and `SwishActivation` in a form that does not round `βx`.
+  `ForwardDiff` and `Symbolics` are new test dependencies; the package itself gains none.
+
 ## [0.10.0] — 2026-11-09
 
 ### Breaking Changes
