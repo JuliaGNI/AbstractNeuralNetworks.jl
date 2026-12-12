@@ -23,30 +23,30 @@ struct TanhActivation <: ScalarActivation end
 # log(1 + e^x), as (x + |x|)/2 + log1p(e^{-|x|}): no overflow, no branch.
 _softplus(x) = (x + abs(x)) / 2 + log1p(exp(-abs(x)))
 
-# x s(z) for z with the sign of x, given u = e^{-|z|}: s(z) is 1/(1 + u) for z ≥ 0 and
-# u/(1 + u) for z < 0, selected by sign(x) with no branch. No factor overflows, so a
-# `ForwardDiff.Dual` stays finite where e^{-z} would overflow; the selector is locally constant,
-# and at x = 0 the factor x makes the derivative the value s(0) = 1/2.
-function _times_logistic(x, u)
-    sg = sign(x)
-    x * inv(1 + u) * ((1 + sg) + (1 - sg) * u) / 2
-end
-
 """
     SiLUActivation()
 
 The sigmoid-weighted linear unit ``σ(x) = x s(x)`` with the logistic function
 ``s(x) = 1/(1 + e^{-x})``. It has no parameter.
 
-`NaN` gives `NaN`, `Inf` gives `Inf`, and `-Inf` gives `NaN` (the IEEE value of ``-∞ ⋅ 0``).
+It is evaluated as ``σ(x) = x e^{(x - |x|)/2}/(1 + e^{-|x|})``: no exponential overflows, and
+``|x|`` occurs only in an exponent, so `ForwardDiff` and `Symbolics` give the first and the second
+derivative of the formula at ``x = ±0`` as well.
+
+`NaN` and `±Inf` give `NaN`: the IEEE value of ``∞ - ∞`` in the exponent ``(x - |x|)/2`` at
+`Inf`, and of ``-∞ ⋅ 0`` at `-Inf`.
 Where ``e^{x}`` is subnormal, for ``x < \\log(\\mathrm{floatmin})`` of the argument's type, the
 result keeps an absolute error below `4eps` but loses its relative accuracy.
 """
 struct SiLUActivation <: ScalarActivation end
 
+# s(x) = e^{(x - |x|)/2}/(1 + e^{-|x|}): neither exponential overflows, so a `ForwardDiff.Dual`
+# stays finite where e^{-x} would overflow, and `abs` appears only inside an exponent, so the
+# first and the second derivative at x = ±0 are those of x s(x). No selector such as sign(x) appears:
+# its derivative at 0 is 0, and a factor of it loses the second derivative there.
 function (::SiLUActivation)(x::Real)
     y = float(x)
-    _times_logistic(y, exp(-abs(y)))
+    y * exp((y - abs(y)) / 2) / (1 + exp(-abs(y)))
 end
 
 """
@@ -55,9 +55,13 @@ end
 The Swish activation ``σ(x) = x s(βx)`` with the logistic function ``s(x) = 1/(1 + e^{-x})``.
 The shape parameter `β` is fixed, finite and positive; it is stored as `float(β)`, and any other
 value throws an `ArgumentError`. A call converts `β` to the argument's floating type, and `β`
-must be finite in that type too: `SwishActivation(1e300)` gives `NaN` on a `Float32`.
+must be finite in that type too: `β = 1e300` is `Inf` in `Float32`, and
+`SwishActivation(1e300)` gives `NaN` at every `Float32` argument ``x ≥ 0``.
 
-`NaN` gives `NaN`, `Inf` gives `Inf`, and `-Inf` gives `NaN` (the IEEE value of ``-∞ ⋅ 0``).
+It is evaluated as for [`SiLUActivation`](@ref), with ``βx`` in place of ``x``, and `ForwardDiff`
+and `Symbolics` give the first and the second derivative of the formula at ``x = ±0``.
+
+`NaN` and `±Inf` give `NaN`, as for [`SiLUActivation`](@ref).
 Where ``e^{βx}`` is subnormal, for ``βx < \\log(\\mathrm{floatmin})`` of the argument's type, the
 result keeps an absolute error below `4eps` but loses its relative accuracy.
 """
@@ -74,12 +78,15 @@ end
 
 function (σ::SwishActivation)(x::Real)
     y = float(x)
-    # β = c γ with c the power of two at or below β, so c y is exact and
-    # e^{-β|y|} = (e^{-c|y|})^γ carries no rounding of the product βy, which the logistic
-    # function amplifies by up to |βy|.
-    c = ldexp(one(σ.β), exponent(σ.β))
-    γ = σ.β / c
-    _times_logistic(y, exp(-abs(convert(typeof(y), c) * y))^convert(typeof(y), γ))
+    # s(βy) = e^{βm}/(1 + e^{-βa}) with m = (y - |y|)/2 and a = |y|, as for SiLU. β = c γ with
+    # c the power of two at or below β, so c m and c a are exact and e^{βm} = (e^{cm})^γ carries
+    # no rounding of the product βy, which the logistic function amplifies by up to |βy|.
+    c₀ = ldexp(one(σ.β), exponent(σ.β))
+    c = convert(typeof(y), c₀)
+    γ = convert(typeof(y), σ.β / c₀)
+    m = (y - abs(y)) / 2
+    a = abs(y)
+    y * exp(c * m)^γ / (1 + exp(-c * a)^γ)
 end
 
 """

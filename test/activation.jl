@@ -117,10 +117,14 @@ end
             @test isnan(σ(T(NaN)))
             @test typeof(σ(T(NaN))) === T
         end
-        for σ in (SiLUActivation(), SwishActivation(), MishActivation())
-            @test σ(T(Inf)) === T(Inf)
+        # SiLU and Swish: Inf - Inf in the exponent (x - |x|)/2 at Inf, -Inf ⋅ 0 at -Inf.
+        for σ in (SiLUActivation(), SwishActivation())
+            @test isnan(σ(T(Inf)))
             @test isnan(σ(-T(Inf)))
+            @test typeof(σ(T(Inf))) === T
         end
+        @test MishActivation()(T(Inf)) === T(Inf)
+        @test isnan(MishActivation()(-T(Inf)))
         @test isnan(RationalActivation()(T(Inf)))
         @test isnan(RationalActivation()(-T(Inf)))
         @test GaussianActivation()(T(Inf)) === zero(T)
@@ -222,6 +226,39 @@ end
     dual = ForwardDiff.Dual(0.3f0, 1.0f0)
     for σ in DEFAULTS
         @test ForwardDiff.valtype(typeof(σ(dual))) === Float32
+    end
+end
+
+# A pre-activation of exactly 0, of either sign, is what a network produces at x = 0 or b = 0.
+# There σ'(0) = 1/2 and σ''(0) = β/2 for Swish, β = 1 for SiLU, through Symbolics and through
+# nested ForwardDiff alike.
+@testset "First and second derivatives of SiLU and Swish at ±0" begin
+    Symbolics.@variables z
+    cases = ((SiLUActivation(), 1), (SwishActivation(), 2), (SwishActivation(1.5), 1.5))
+    for (σ, β) in cases
+        d1_sym = build_function(Symbolics.derivative(σ(z), z), z; expression = Val(false))
+        d2_sym = build_function(Symbolics.derivative(Symbolics.derivative(σ(z), z), z), z;
+            expression = Val(false))
+        for T in (Float32, Float64), x in (zero(T), -zero(T))
+
+            d1 = ForwardDiff.derivative(σ, x)
+            d2 = ForwardDiff.derivative(t -> ForwardDiff.derivative(σ, t), x)
+            @test typeof(d1) === T
+            @test typeof(d2) === T
+            @test abs(d1 - T(1 / 2)) <= 4eps(T)
+            @test abs(d2 - T(β) / 2) <= 4eps(T)
+            @test abs(d1_sym(x) - 1 / 2) <= 4eps(T)
+            @test abs(d2_sym(x) - T(β) / 2) <= 4eps(T)
+        end
+        # The Hessian of p ↦ σ(w x + b) in p = (w, x, b) at x = 0: w x is -0.0 for w < 0.
+        for T in (Float32, Float64), (w, b) in ((-1, 0), (-1, -0.0), (1, 0))
+
+            H = ForwardDiff.hessian(p -> σ(p[1] * p[2] + p[3]), T[w, 0, b])
+            h = T(β) / 2
+            H_ref = T[0 1/2 0; 1/2 w^2*h w*h; 0 w*h h]
+            @test eltype(H) === T
+            @test all(abs.(H - H_ref) .<= 4eps(T))
+        end
     end
 end
 
