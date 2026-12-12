@@ -62,17 +62,16 @@
 - **kind:** defect
 - **found:** #68, a limit of the power-of-two split `β = c γ` that keeps `βx` unrounded
 
-### K8 · `SwishActivation`, `SnakeActivation` and `GaborActivation` with their default `Float64` parameters do not compile in a Metal kernel.
+### K8 · `SwishActivation`, `SnakeActivation` and `GaborActivation` with a user-supplied `Float64` parameter do not compile in a Metal kernel.
 
 - **location:** `src/activation.jl` `function (σ::SwishActivation)(x::Real)`
-- **evidence:** each call converts its parameters to the argument's floating type, so a `Float32`
-  argument gives a `Float32` result on the CPU. In a Metal kernel the conversion of the stored
-  `Float64` is itself a double operation. Broadcasting `SwishActivation()`,
-  `SwishActivation(1.5)`, `SnakeActivation()` or `GaborActivation()` over an `MtlArray{Float32}`
-  throws `InvalidIRError` with `Reason: unsupported use of double value` (Metal.jl 1.13.0,
-  Julia 1.13.5); for Swish the first site is `exponent(σ.β)`. A callable struct whose method is
-  `x + Float32(f.p)` with `p::Float64` fails the same way. `SwishActivation(2f0)`,
-  `SwishActivation(1.5f0)`, `SnakeActivation(0.5f0)`, `GaborActivation(2f0, 0.7f0)` and the five
-  activations without a parameter run, and agree with the CPU to `2.4e-7`.
+- **evidence:** each call converts its parameters to the argument's floating type. In a Metal
+  kernel the conversion of a stored `Float64` is itself a double operation. Broadcasting
+  `SwishActivation(1.5)`, `SnakeActivation(0.5)` or `GaborActivation(3.0, 0.4)` over an
+  `MtlArray{Float32}` throws `InvalidIRError` with `Reason: unsupported use of double value`
+  (Metal.jl 1.13.0, Julia 1.13.5). A callable struct whose method is `x + Float32(f.p)` with
+  `p::Float64` fails the same way. The `Float32` defaults, `SwishActivation(1.5f0)` and the five
+  activations without a parameter run over an `MtlArray{Float32}` and agree with the CPU to
+  `2.4e-7`; the eight defaults run over an `MtlArray{Float16}` and equal the CPU result.
 - **kind:** defect
 - **found:** #68

@@ -50,11 +50,11 @@ function (::SiLUActivation)(x::Real)
 end
 
 """
-    SwishActivation(β = 2.0)
+    SwishActivation(β = 2f0)
 
 The Swish activation ``σ(x) = x s(βx)`` with the logistic function ``s(x) = 1/(1 + e^{-x})``.
-The shape parameter `β` is fixed, finite and positive; it is stored as `float(β)`, and any other
-value throws an `ArgumentError`. A call converts `β` to the argument's floating type, and `β`
+The shape parameter `β` is fixed, finite and positive; it is stored as `float(β)`, so the default
+is a `Float32`, and any other value throws an `ArgumentError`. A call converts `β` to the argument's floating type, and `β`
 must be finite in that type too: `β = 1e300` is `Inf` in `Float32`, and
 `SwishActivation(1e300)` gives `NaN` at every `Float32` argument ``x ≥ 0``.
 
@@ -68,7 +68,7 @@ result keeps an absolute error below `4eps` but loses its relative accuracy.
 struct SwishActivation{T <: AbstractFloat} <: ScalarActivation
     β::T
 
-    function SwishActivation(β::Real = 2.0)
+    function SwishActivation(β::Real = 2.0f0)
         b = float(β)
         msg = "SwishActivation needs a finite β > 0, got β = $β"
         isfinite(b) && b > 0 || throw(ArgumentError(msg))
@@ -111,12 +111,12 @@ function (::MishActivation)(x::Real)
 end
 
 """
-    SnakeActivation(α = 0.8)
+    SnakeActivation(α = 0.8f0)
 
 A Snake-type activation, the strictly monotone variant ``σ(x) = x + α \\sin^2 x``. The shape
 parameter `α` is fixed with ``0 < α < 1``, which makes ``σ`` strictly monotone,
-``σ'(x) = 1 + α \\sin 2x ≥ 1 - α > 0``; it is stored as `float(α)`, and any other value throws an
-`ArgumentError`. A call converts `α` to the argument's floating type, and ``α < 1`` must hold in
+``σ'(x) = 1 + α \\sin 2x ≥ 1 - α > 0``; it is stored as `float(α)`, so the default is a
+`Float32`, and any other value throws an `ArgumentError`. A call converts `α` to the argument's floating type, and ``α < 1`` must hold in
 that type too: `SnakeActivation(prevfloat(1.0))` has ``α = 1`` on a `Float32`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `sin`.
@@ -124,7 +124,7 @@ that type too: `SnakeActivation(prevfloat(1.0))` has ``α = 1`` on a `Float32`.
 struct SnakeActivation{T <: AbstractFloat} <: ScalarActivation
     α::T
 
-    function SnakeActivation(α::Real = 0.8)
+    function SnakeActivation(α::Real = 0.8f0)
         a = float(α)
         msg = "SnakeActivation needs 0 < α < 1, got α = $α"
         0 < a < 1 || throw(ArgumentError(msg))
@@ -182,11 +182,11 @@ struct GaussianActivation <: ScalarActivation end
 (::GaussianActivation)(x::Real) = exp(-float(x)^2)
 
 """
-    GaborActivation(ω₀ = 2.0, s₀ = 0.7)
+    GaborActivation(ω₀ = 2f0, s₀ = 0.7f0)
 
 The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}``. The frequency `ω₀` and the
 width parameter `s₀` are fixed, finite and positive; they are stored promoted to one floating
-type, and any other value throws an `ArgumentError`. A call converts both to the argument's
+type, so the defaults are `Float32`, and any other value throws an `ArgumentError`. A call converts both to the argument's
 floating type, and both must be finite in that type too: `GaborActivation(1e300, 0.7)` throws the
 `DomainError` of `cos` at every finite nonzero `Float32` argument, and gives `NaN` at `±0`.
 
@@ -197,7 +197,7 @@ struct GaborActivation{T <: AbstractFloat} <: ScalarActivation
     ω₀::T
     s₀::T
 
-    function GaborActivation(ω₀::Real = 2.0, s₀::Real = 0.7)
+    function GaborActivation(ω₀::Real = 2.0f0, s₀::Real = 0.7f0)
         ω, s = float.(promote(ω₀, s₀))
         msg_ω = "GaborActivation needs a finite ω₀ > 0, got ω₀ = $ω₀"
         msg_s = "GaborActivation needs a finite s₀ > 0, got s₀ = $s₀"
@@ -211,7 +211,9 @@ function (σ::GaborActivation)(x::Real)
     y = float(x)
     ω₀ = convert(typeof(y), σ.ω₀)
     s₀ = convert(typeof(y), σ.s₀)
-    cos(ω₀ * y) * exp(-(s₀ * y)^2)
+    # abs2(t) is t * t, as is t^2, but `Symbolics` does not rewrite it: from (s₀ y)^2 it folds
+    # s₀² in the precision of s₀, a `Float32` for the default.
+    cos(ω₀ * y) * exp(-abs2(s₀ * y))
 end
 
 struct GenericActivation{ST <: Base.Callable} <: ScalarActivation

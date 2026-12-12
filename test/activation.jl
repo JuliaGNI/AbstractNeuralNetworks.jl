@@ -156,16 +156,20 @@ function argument_error(f)
 end
 
 @testset "Shape parameters are validated at construction" begin
-    @test SwishActivation() isa SwishActivation{Float64}
-    @test SwishActivation().β === 2.0
+    @test SwishActivation() isa SwishActivation{Float32}
+    @test SwishActivation().β === 2.0f0
     @test SwishActivation(2) isa SwishActivation{Float64}
     @test SwishActivation(2).β === 2.0
-    @test SnakeActivation() isa SnakeActivation{Float64}
-    @test SnakeActivation().α === 0.8
+    @test SnakeActivation() isa SnakeActivation{Float32}
+    @test SnakeActivation().α === 0.8f0
+    @test SnakeActivation(0.5) isa SnakeActivation{Float64}
+    @test SnakeActivation(0.5).α === 0.5
     @test SnakeActivation(0.5f0) isa SnakeActivation{Float32}
     @test SnakeActivation(0.5f0).α === 0.5f0
-    @test GaborActivation() isa GaborActivation{Float64}
-    @test (GaborActivation().ω₀, GaborActivation().s₀) === (2.0, 0.7)
+    @test GaborActivation() isa GaborActivation{Float32}
+    @test (GaborActivation().ω₀, GaborActivation().s₀) === (2.0f0, 0.7f0)
+    @test GaborActivation(3.0, 0.4) isa GaborActivation{Float64}
+    @test (GaborActivation(3.0, 0.4).ω₀, GaborActivation(3.0, 0.4).s₀) === (3.0, 0.4)
     @test GaborActivation(2, 0.7f0) isa GaborActivation{Float32}
     @test (GaborActivation(2, 0.7f0).ω₀, GaborActivation(2, 0.7f0).s₀) === (2.0f0, 0.7f0)
 
@@ -189,8 +193,8 @@ end
 end
 
 @testset "Snake is strictly monotone" begin
-    for α in (0.8, 0.5)
-        σ = α == 0.8 ? SnakeActivation() : SnakeActivation(α)
+    for σ in (SnakeActivation(), SnakeActivation(0.5))
+        α = Float64(σ.α)
         xs = range(-10, 10; length = 2001)
         d = [ForwardDiff.derivative(σ, x) for x in xs]
         @test eltype(d) === Float64
@@ -300,11 +304,13 @@ end
 end
 
 # The argument's floating type, not the type of the stored shape parameters, sets the type of the
-# value and of its ForwardDiff derivatives: the defaults store `Float64` parameters, and a
-# `Float16`, `Float32` or `BigFloat` argument keeps its type. The second derivative is checked
+# value and of its ForwardDiff derivatives: the defaults store `Float32` parameters and the other
+# instances `Float64` ones, and each argument keeps its type. The second derivative is checked
 # where it is claimed, for SiLU and Swish.
 @testset "The argument's type sets the result type" begin
-    for σ in DEFAULTS, T in (Float16, Float32, Float64, BigFloat)
+    instances = (DEFAULTS..., SwishActivation(1.5), SnakeActivation(0.5),
+        GaborActivation(3.0, 0.4))
+    for σ in instances, T in (Float16, Float32, Float64, BigFloat)
 
         x = T(0.3)
         @test @inferred(σ(x)) isa T

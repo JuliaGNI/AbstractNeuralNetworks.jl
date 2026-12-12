@@ -7,11 +7,13 @@
 - **Eight fixed-shape smooth activations: `SiLUActivation`, `SwishActivation`, `MishActivation`,
   `SnakeActivation`, `RationalActivation`, `SinActivation`, `GaussianActivation` and
   `GaborActivation`.** Each is a `ScalarActivation` on one `Real` argument, so `Dense(m, n, σ)`
-  applies it elementwise. The shape parameters are fixed: `SwishActivation(β = 2.0)` with a finite
-  `β > 0`, `SnakeActivation(α = 0.8)` with `0 < α < 1`, which keeps Snake strictly monotone, and
-  `GaborActivation(ω₀ = 2.0, s₀ = 0.7)` with finite positive values; a constructor throws an
-  `ArgumentError` for any other value. On the CPU, a shape parameter is converted to the precision
-  of the argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
+  applies it elementwise. The shape parameters are fixed: `SwishActivation(β = 2f0)` with a finite
+  `β > 0`, `SnakeActivation(α = 0.8f0)` with `0 < α < 1`, which keeps Snake strictly monotone, and
+  `GaborActivation(ω₀ = 2f0, s₀ = 0.7f0)` with finite positive values; a constructor throws an
+  `ArgumentError` for any other value. The defaults are `Float32`; a parameter you pass keeps its
+  own type (`float(β)`, and Gabor promotes ω₀ and s₀ to one type). Each call converts the
+  parameters to the precision of the argument, so a `Float16`, `Float32`, `Float64` or `BigFloat`
+  input gives a result of that type. The formulas hold no branch on the
   value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
   The tests compare the values in `Float32` and `Float64` with a 512-bit reference on 2001 points
   of `[-10, 10]` and at tiny, large and extreme arguments: on these points each agrees to
