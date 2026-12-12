@@ -42,8 +42,8 @@ struct SiLUActivation <: ScalarActivation end
 
 # s(x) = e^{(x - |x|)/2}/(1 + e^{-|x|}): neither exponential overflows, so a `ForwardDiff.Dual`
 # stays finite where e^{-x} would overflow, and `abs` appears only inside an exponent, so the
-# first and the second derivative at x = ±0 are those of x s(x). No selector such as sign(x) appears:
-# its derivative at 0 is 0, and a factor of it loses the second derivative there.
+# first and the second derivative at x = ±0 are those of x s(x). No selector such as sign(x)
+# appears: its derivative at 0 is 0, and a factor of it loses the second derivative there.
 function (::SiLUActivation)(x::Real)
     y = float(x)
     y * exp((y - abs(y)) / 2) / (1 + exp(-abs(y)))
