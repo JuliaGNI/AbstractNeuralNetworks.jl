@@ -184,7 +184,7 @@ The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}``. The frequency `
 width parameter `s₀` are fixed, finite and positive; they are stored promoted to one floating
 type, and any other value throws an `ArgumentError`. A call converts both to the argument's
 floating type, and both must be finite in that type too: `GaborActivation(1e300, 0.7)` throws the
-`DomainError` of `cos` on a `Float32`.
+`DomainError` of `cos` at every finite nonzero `Float32` argument, and gives `NaN` at `±0`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `cos`. So does a finite argument for
 which ``ω_0 x`` overflows, such as `floatmax(Float64)` with the default ``ω_0 = 2``.

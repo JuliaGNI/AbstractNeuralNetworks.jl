@@ -45,9 +45,21 @@
   `x = ±60f0`, where the `Float64` call gives `-1.81e-50`, and at `±400.0`, where the true value
   is below `floatmin(Float64)`; it gives `-1.0157552f-24` at `±30f0` and `-2.80e-102` at
   `±120.0`. `SiLUActivation` has no power and
-  gives a finite value at every point tried. The first derivative is finite everywhere.
+  gives a finite value at every point tried. The first derivative is finite for `x ≥ -floatmax(T)/2` (K7).
 - **kind:** defect
 - **found:** 2026-12-12, a limit of the power-of-two split `β = c γ` that keeps `βx` unrounded
+
+### K7 · The `ForwardDiff` first derivative of `SwishActivation` is `NaN` for `x < -floatmax(T)/2`.
+
+- **location:** `src/activation.jl` `c = convert(typeof(y), c₀)`
+- **evidence:** there `y - abs(y)` overflows to `-Inf`. On a `ForwardDiff.Dual`, `c` is a `Dual`
+  with zero partials, so the partial of `c * m` holds `0 * (-Inf) = NaN`. With ForwardDiff 1.5.1,
+  `ForwardDiff.derivative(SwishActivation(), x)` and `ForwardDiff.derivative(SwishActivation(1.5), x)`
+  give `NaN` at `x = -floatmax(T)` and at `prevfloat(-floatmax(T)/2)`, and `0` at
+  `-floatmax(T)/2` and `-floatmax(T)/4`, for `T` = `Float32` and `Float64`; the true value is
+  about `0`. `SiLUActivation` gives `0` at all four points.
+- **kind:** defect
+- **found:** 2026-12-12, beside K5; outside the domain of every clause of the abs-exponent form
 
 ### K6 · Nested `ForwardDiff` derivatives of order three and higher at exactly `-0.0` are wrong for `SiLUActivation`, `SwishActivation` and `MishActivation`.
 

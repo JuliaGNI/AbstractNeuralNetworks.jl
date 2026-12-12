@@ -20,8 +20,9 @@
   in a form that does not overflow in `Float32` at large `|x|`, and `SwishActivation` in a form
   that does not round `βx`. `SiLUActivation` and `SwishActivation` evaluate the logistic factor
   without an overflowing exponential, so their `ForwardDiff` derivative stays finite at large
-  negative arguments, and with `|x|` only in an exponent, so `ForwardDiff` and `Symbolics` give
-  their first and second derivatives at a pre-activation of `±0` to rounding; `±Inf` gives `NaN`.
+  negative arguments, down to `-floatmax(T)/2` for `SwishActivation` (K7), and with `|x|` only
+  in an exponent, so `ForwardDiff` and `Symbolics` give their first and second derivatives at a
+  pre-activation of `±0` to rounding; `±Inf` gives `NaN`.
   `ForwardDiff` and `Symbolics` are new test dependencies; the package itself gains none.
 
 ## [0.10.0] — 2026-11-09
