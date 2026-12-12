@@ -17,7 +17,8 @@ struct TanhActivation <: ScalarActivation end
 # The fixed-shape smooth activations below take one `Real`, work on `float(x)`, and convert each
 # shape parameter to the type of `float(x)`, so a `Float32` argument, a `ForwardDiff.Dual` and a
 # `Symbolics.Num` keep their type. Their formulas hold no branch on the value, so they evaluate on
-# a `Symbolics.Num`. A non-finite argument gives the IEEE result of the formula.
+# a `Symbolics.Num`. A non-finite argument gives the IEEE result of the formula, or the
+# `DomainError` of `sin` or `cos`; no guard intercepts it.
 
 # The logistic function 1/(1 + e^{-x}).
 _logistic(x) = inv(one(x) + exp(-x))
@@ -63,7 +64,7 @@ end
 function (σ::SwishActivation)(x::Real)
     y = float(x)
     # β = c γ with c the power of two at or below β, so c y is exact and e^{-βy} = (e^{-cy})^γ
-    # carries no rounding of the product βy, which the logistic function amplifies by |βy|.
+    # carries no rounding of the product βy, which the logistic function amplifies by up to |βy|.
     c = ldexp(one(σ.β), exponent(σ.β))
     γ = σ.β / c
     y * inv(one(y) + exp(-convert(typeof(y), c) * y)^convert(typeof(y), γ))
@@ -117,8 +118,9 @@ The pole-free rational activation of degree ``(3, 2)``,
 ``σ(x) = (x + x^2/2 + x^3/4)/(1 + x^2/2)``. It has no parameter.
 
 It is evaluated with ``s = 1/(1 + |x|)`` and ``t = x s`` as
-``σ(x) = x (s^2 + t s/2 + t^2/4)/(s^2 + t^2/2)``, a quotient of positive terms that neither
-overflows at large ``|x|`` nor cancels at small ``|x|``.
+``σ(x) = x (s^2 + t s/2 + t^2/4)/(s^2 + t^2/2)``: the numerator is a positive definite quadratic
+form in ``(s, t)`` and the denominator a sum of positive terms, so the quotient neither overflows
+at large ``|x|`` nor cancels at small ``|x|``.
 
 `NaN` gives `NaN`, and `±Inf` gives `NaN` (the IEEE value of ``∞ ⋅ 0`` in ``t``).
 """
@@ -156,11 +158,12 @@ struct GaussianActivation <: ScalarActivation end
 """
     GaborActivation(ω₀ = 2.0, s₀ = 0.7)
 
-The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}`` of WIRE. The frequency `ω₀` and the
+The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}``. The frequency `ω₀` and the
 width parameter `s₀` are fixed, finite and positive; they are stored promoted to one floating
 type, and any other value throws an `ArgumentError`.
 
-`NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `cos`.
+`NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `cos`. So does a finite argument for
+which ``ω_0 x`` overflows, such as `floatmax(Float64)` with the default ``ω_0 = 2``.
 """
 struct GaborActivation{T <: AbstractFloat} <: ScalarActivation
     ω₀::T

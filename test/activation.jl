@@ -34,8 +34,8 @@ function reference(σ::GaborActivation, x, T)
     cos(big(T(σ.ω₀)) * x) * exp(-(big(T(σ.s₀)) * x)^2)
 end
 
-# The closed-form derivatives of the Stage 7 prototype (`act_vd`), with the shape parameters as
-# arguments, in `BigFloat`.
+# The closed-form derivative of each activation in `BigFloat`, with each shape parameter first
+# rounded to the precision `T` of the argument.
 function derivative_reference(::SiLUActivation, x, T)
     s = _logistic(x)
     s * (1 + x * (1 - s))
@@ -167,10 +167,10 @@ end
          for α in (0, 1, 1.0, -0.2, 1.5, NaN)]...,
         [(() -> GaborActivation(ω₀, 0.7),
              r"^GaborActivation needs a finite ω₀ > 0, got ω₀ = ")
-         for ω₀ in (0, -2, Inf)]...,
+         for ω₀ in (0, -2, Inf, NaN)]...,
         [(() -> GaborActivation(2.0, s₀),
              r"^GaborActivation needs a finite s₀ > 0, got s₀ = ")
-         for s₀ in (0, -0.7, NaN)]...
+         for s₀ in (0, -0.7, NaN, Inf)]...
     ]
     for (call, phrase) in refused
         err = argument_error(call)

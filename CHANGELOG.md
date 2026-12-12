@@ -13,10 +13,12 @@
   `ArgumentError` for any other value. A shape parameter is converted to the precision of the
   argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
   value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
-  In `Float32` and `Float64` each value agrees with a 512-bit reference to
+  The tests compare the values in `Float32` and `Float64` with a 512-bit reference on 2001 points
+  of `[-10, 10]` and at tiny, large and extreme arguments: each agrees to
   `4 eps(T) max(|σ(x)|, 1)`, and, except for `GaussianActivation` and `GaborActivation`, to a
-  relative `4 eps(T)` wherever the reference is a normal number. `RationalActivation` is evaluated in a form that does not overflow in
-  `Float32` at large `|x|`, and `SwishActivation` in a form that does not round `βx`.
+  relative `4 eps(T)` wherever the reference is a normal number. `RationalActivation` is evaluated
+  in a form that does not overflow in `Float32` at large `|x|`, and `SwishActivation` in a form
+  that does not round `βx`.
   `ForwardDiff` and `Symbolics` are new test dependencies; the package itself gains none.
 
 ## [0.10.0] — 2026-11-09
