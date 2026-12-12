@@ -168,6 +168,13 @@ end
     @test SnakeActivation(0.5f0).α === 0.5f0
     @test GaborActivation() isa GaborActivation{Float32}
     @test (GaborActivation().ω₀, GaborActivation().s₀) === (2.0f0, 0.7f0)
+    # The default s₀ = 0.7 is taken in the floating type of ω₀.
+    @test GaborActivation(3.0).s₀ === 0.7
+    @test GaborActivation(3.0f0).s₀ === 0.7f0
+    @test GaborActivation(3) isa GaborActivation{Float64}
+    @test (GaborActivation(3).ω₀, GaborActivation(3).s₀) === (3.0, 0.7)
+    @test GaborActivation(Float16(3)).s₀ === Float16(0.7)
+    @test GaborActivation(big(3.0)).s₀ == big(7) / 10
     @test GaborActivation(3.0, 0.4) isa GaborActivation{Float64}
     @test (GaborActivation(3.0, 0.4).ω₀, GaborActivation(3.0, 0.4).s₀) === (3.0, 0.4)
     @test GaborActivation(2, 0.7f0) isa GaborActivation{Float32}

@@ -182,13 +182,15 @@ struct GaussianActivation <: ScalarActivation end
 (::GaussianActivation)(x::Real) = exp(-float(x)^2)
 
 """
-    GaborActivation(ω₀ = 2f0, s₀ = 0.7f0)
+    GaborActivation(ω₀ = 2f0, s₀ = 0.7)
 
 The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}``. The frequency `ω₀` and the
 width parameter `s₀` are fixed, finite and positive; they are stored promoted to one floating
-type, so the defaults are `Float32`, and any other value throws an `ArgumentError`. A call converts both to the argument's
-floating type, and both must be finite in that type too: `GaborActivation(1e300, 0.7)` throws the
-`DomainError` of `cos` at every finite nonzero `Float32` argument, and gives `NaN` at `±0`.
+type, and any other value throws an `ArgumentError`. The default `s₀ = 0.7` is taken in the
+floating type of `ω₀`, so `GaborActivation()` stores `(2f0, 0.7f0)` and `GaborActivation(3.0)`
+stores `s₀ = 0.7`. A call converts both to the argument's floating type, and both must be finite
+in that type too: `GaborActivation(1e300, 0.7)` throws the `DomainError` of `cos` at every finite
+nonzero `Float32` argument, and gives `NaN` at `±0`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `cos`. So does a finite argument for
 which ``ω_0 x`` overflows, such as `floatmax(Float64)` with the default ``ω_0 = 2``.
@@ -197,7 +199,8 @@ struct GaborActivation{T <: AbstractFloat} <: ScalarActivation
     ω₀::T
     s₀::T
 
-    function GaborActivation(ω₀::Real = 2.0f0, s₀::Real = 0.7f0)
+    function GaborActivation(
+            ω₀::Real = 2.0f0, s₀::Real = convert(float(typeof(ω₀)), 7 // 10))
         ω, s = float.(promote(ω₀, s₀))
         msg_ω = "GaborActivation needs a finite ω₀ > 0, got ω₀ = $ω₀"
         msg_s = "GaborActivation needs a finite s₀ > 0, got s₀ = $s₀"
