@@ -20,9 +20,6 @@ struct TanhActivation <: ScalarActivation end
 # a `Symbolics.Num`. A non-finite argument gives the IEEE result of the formula, or the
 # `DomainError` of `sin` or `cos`; no guard intercepts it.
 
-# The logistic function 1/(1 + e^{-x}).
-_logistic(x) = inv(one(x) + exp(-x))
-
 # log(1 + e^x), as (x + |x|)/2 + log1p(e^{-|x|}): no overflow, no branch.
 _softplus(x) = (x + abs(x)) / 2 + log1p(exp(-abs(x)))
 
@@ -38,7 +35,7 @@ struct SiLUActivation <: ScalarActivation end
 
 function (::SiLUActivation)(x::Real)
     y = float(x)
-    y * _logistic(y)
+    y * SigmoidActivation()(y)
 end
 
 """
