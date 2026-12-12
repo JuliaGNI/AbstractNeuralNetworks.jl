@@ -53,8 +53,9 @@
 ### K6 · Nested `ForwardDiff` derivatives of order three and higher at exactly `-0.0` are wrong for `SiLUActivation`, `SwishActivation` and `MishActivation`.
 
 - **location:** `src/activation.jl` `function (::SiLUActivation)(x::Real)`
-- **evidence:** each form puts `abs` inside an exponent, as `(x - |x|)/2` or `(x + |x|)/2`, so
-  that the first and the second derivative at `±0` are exact. A third nested
+- **evidence:** each form puts `abs` only into `e^{-|x|}` and into `(x - |x|)/2`, an exponent of
+  SiLU and Swish, or `(x + |x|)/2`, the linear part of Mish's softplus, so that the first and the
+  second derivative at `±0` are exact. A third nested
   `ForwardDiff.derivative` at `-0.0` does not see the cancellation of the `abs` terms: it gives
   `0.5` for SiLU and `2.0` for `SwishActivation()` against `0`, and `-0.736` for Mish against
   `-0.096`; at `+0.0` all three are right.

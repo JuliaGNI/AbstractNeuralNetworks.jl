@@ -211,7 +211,8 @@ end
         end
         @test abs(ForwardDiff.derivative(σ, zero(T)) - d0) <= 16eps(T)
     end
-    # Where e^{-βx} overflows, the derivative of SiLU and Swish stays finite and tiny.
+    # e^{-βx} overflows at x = -120, -1000 and -1e13 in Float32, and at -1000 and -1e13 in Float64;
+    # the derivative of SiLU and Swish stays finite and tiny there.
     for T in (Float32, Float64), σ in (SiLUActivation(), SwishActivation())
 
         for x in T.((-120, -1000, -1e13))
