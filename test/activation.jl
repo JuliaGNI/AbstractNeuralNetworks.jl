@@ -133,6 +133,11 @@ end
             @test_throws phrase σ(T(Inf))
             @test_throws phrase σ(-T(Inf))
         end
+        # A finite argument for which ω₀ x overflows throws as ±Inf does; below that it gives 0.
+        overflow = r"^DomainError with -?Inf:\ncos\(x\) is only defined for finite x"
+        @test_throws overflow GaborActivation()(floatmax(T))
+        @test_throws overflow GaborActivation()(-floatmax(T))
+        @test GaborActivation()(floatmax(T) / 2) == 0
     end
 end
 
