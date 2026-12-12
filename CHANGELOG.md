@@ -14,11 +14,13 @@
   argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
   value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
   The tests compare the values in `Float32` and `Float64` with a 512-bit reference on 2001 points
-  of `[-10, 10]` and at tiny, large and extreme arguments: each agrees to
+  of `[-10, 10]` and at tiny, large and extreme arguments: on these points each agrees to
   `4 eps(T) max(|σ(x)|, 1)`, and, except for `GaussianActivation` and `GaborActivation`, to a
   relative `4 eps(T)` wherever the reference is a normal number. `RationalActivation` is evaluated
   in a form that does not overflow in `Float32` at large `|x|`, and `SwishActivation` in a form
-  that does not round `βx`.
+  that does not round `βx`. `SiLUActivation` and `SwishActivation` evaluate the logistic factor
+  without an overflowing exponential, so their `ForwardDiff` derivative stays finite at large
+  negative arguments.
   `ForwardDiff` and `Symbolics` are new test dependencies; the package itself gains none.
 
 ## [0.10.0] — 2026-11-09

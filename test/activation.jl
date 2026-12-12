@@ -6,8 +6,6 @@ using Random
 using Symbolics
 using Test
 
-setprecision(BigFloat, 512)
-
 const NEW_ACTIVATIONS = (:SiLUActivation, :SwishActivation, :MishActivation,
     :SnakeActivation, :RationalActivation, :SinActivation, :GaussianActivation,
     :GaborActivation)
@@ -88,7 +86,7 @@ end
         failures = []
         for x in value_points(T)
             y = σ(x)
-            r = T(reference(σ, big(x), T))
+            r = setprecision(() -> T(reference(σ, big(x), T)), BigFloat, 512)
             ok = typeof(y) === T && isfinite(y) &&
                  abs(y - r) <= 4eps(T) * max(abs(r), 1)
             if relative_bound(σ) && abs(r) >= floatmin(T)
@@ -129,12 +127,14 @@ end
         @test GaussianActivation()(-T(Inf)) === zero(T)
         for (σ, f) in ((SnakeActivation(), "sin"), (SinActivation(), "sin"),
             (GaborActivation(), "cos"))
-            phrase = Regex("^DomainError with -?Inf:\\n$f\\(x\\) is only defined for finite x")
+            # Julia 1.14 sets the function and the variable of the message in backticks.
+            phrase = Regex("^DomainError with -?Inf:\\n`?$f\\(x\\)`? " *
+                           "is only defined for finite `?x`?")
             @test_throws phrase σ(T(Inf))
             @test_throws phrase σ(-T(Inf))
         end
         # A finite argument for which ω₀ x overflows throws as ±Inf does; below that it gives 0.
-        overflow = r"^DomainError with -?Inf:\ncos\(x\) is only defined for finite x"
+        overflow = r"^DomainError with -?Inf:\n`?cos\(x\)`? is only defined for finite `?x`?"
         @test_throws overflow GaborActivation()(floatmax(T))
         @test_throws overflow GaborActivation()(-floatmax(T))
         @test GaborActivation()(floatmax(T) / 2) == 0
@@ -201,11 +201,22 @@ end
 
         for x in T.((-1.3, 0, 0.25, 1.7))
             d = ForwardDiff.derivative(σ, x)
-            r = T(derivative_reference(σ, big(x), T))
+            r = setprecision(() -> T(derivative_reference(σ, big(x), T)), BigFloat, 512)
             @test typeof(d) === T
             @test abs(d - r) <= 16eps(T) * max(abs(r), 1)
         end
         @test abs(ForwardDiff.derivative(σ, zero(T)) - d0) <= 16eps(T)
+    end
+    # Where e^{-βx} overflows, the derivative of SiLU and Swish stays finite and tiny.
+    for T in (Float32, Float64), σ in (SiLUActivation(), SwishActivation())
+
+        for x in T.((-120, -1000, -1e13))
+            d = ForwardDiff.derivative(σ, x)
+            r = setprecision(() -> T(derivative_reference(σ, big(x), T)), BigFloat, 512)
+            @test typeof(d) === T
+            @test isfinite(d)
+            @test abs(d - r) <= 16eps(T) * max(abs(r), 1)
+        end
     end
     # A `Float32` dual number stays a `Float32` dual number.
     dual = ForwardDiff.Dual(0.3f0, 1.0f0)

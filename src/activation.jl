@@ -23,6 +23,15 @@ struct TanhActivation <: ScalarActivation end
 # log(1 + e^x), as (x + |x|)/2 + log1p(e^{-|x|}): no overflow, no branch.
 _softplus(x) = (x + abs(x)) / 2 + log1p(exp(-abs(x)))
 
+# x s(z) for z with the sign of x, given u = e^{-|z|}: s(z) is 1/(1 + u) for z ≥ 0 and
+# u/(1 + u) for z < 0, selected by sign(x) with no branch. No factor overflows, so a
+# `ForwardDiff.Dual` stays finite where e^{-z} would overflow; the selector is locally constant,
+# and at x = 0 the factor x makes the derivative the value s(0) = 1/2.
+function _times_logistic(x, u)
+    sg = sign(x)
+    x * inv(1 + u) * ((1 + sg) + (1 - sg) * u) / 2
+end
+
 """
     SiLUActivation()
 
@@ -30,12 +39,14 @@ The sigmoid-weighted linear unit ``σ(x) = x s(x)`` with the logistic function
 ``s(x) = 1/(1 + e^{-x})``. It has no parameter.
 
 `NaN` gives `NaN`, `Inf` gives `Inf`, and `-Inf` gives `NaN` (the IEEE value of ``-∞ ⋅ 0``).
+Where ``e^{x}`` is subnormal, for ``x < \\log(\\mathrm{floatmin})`` of the argument's type, the
+result keeps an absolute error below `4eps` but loses its relative accuracy.
 """
 struct SiLUActivation <: ScalarActivation end
 
 function (::SiLUActivation)(x::Real)
     y = float(x)
-    y * SigmoidActivation()(y)
+    _times_logistic(y, exp(-abs(y)))
 end
 
 """
@@ -43,9 +54,12 @@ end
 
 The Swish activation ``σ(x) = x s(βx)`` with the logistic function ``s(x) = 1/(1 + e^{-x})``.
 The shape parameter `β` is fixed, finite and positive; it is stored as `float(β)`, and any other
-value throws an `ArgumentError`.
+value throws an `ArgumentError`. A call converts `β` to the argument's floating type, and `β`
+must be finite in that type too: `SwishActivation(1e300)` gives `NaN` on a `Float32`.
 
 `NaN` gives `NaN`, `Inf` gives `Inf`, and `-Inf` gives `NaN` (the IEEE value of ``-∞ ⋅ 0``).
+Where ``e^{βx}`` is subnormal, for ``βx < \\log(\\mathrm{floatmin})`` of the argument's type, the
+result keeps an absolute error below `4eps` but loses its relative accuracy.
 """
 struct SwishActivation{T <: AbstractFloat} <: ScalarActivation
     β::T
@@ -60,11 +74,12 @@ end
 
 function (σ::SwishActivation)(x::Real)
     y = float(x)
-    # β = c γ with c the power of two at or below β, so c y is exact and e^{-βy} = (e^{-cy})^γ
-    # carries no rounding of the product βy, which the logistic function amplifies by up to |βy|.
+    # β = c γ with c the power of two at or below β, so c y is exact and
+    # e^{-β|y|} = (e^{-c|y|})^γ carries no rounding of the product βy, which the logistic
+    # function amplifies by up to |βy|.
     c = ldexp(one(σ.β), exponent(σ.β))
     γ = σ.β / c
-    y * inv(one(y) + exp(-convert(typeof(y), c) * y)^convert(typeof(y), γ))
+    _times_logistic(y, exp(-abs(convert(typeof(y), c) * y))^convert(typeof(y), γ))
 end
 
 """
@@ -74,7 +89,8 @@ The Mish activation ``σ(x) = x \\tanh(\\operatorname{softplus}(x))`` with
 ``\\operatorname{softplus}(x) = \\log(1 + e^{x})``. It has no parameter.
 
 `NaN` gives `NaN`, `Inf` gives `Inf`, and `-Inf` gives `NaN` (the IEEE value of ``-∞ + ∞`` in the
-softplus).
+softplus). Where ``e^{x}`` is subnormal, for ``x < \\log(\\mathrm{floatmin})`` of the argument's
+type, the result keeps an absolute error below `4eps` but loses its relative accuracy.
 """
 struct MishActivation <: ScalarActivation end
 
@@ -88,7 +104,9 @@ end
 
 The Snake activation ``σ(x) = x + α \\sin^2 x``. The shape parameter `α` is fixed with
 ``0 < α < 1``, which makes ``σ`` strictly monotone, ``σ'(x) = 1 + α \\sin 2x ≥ 1 - α > 0``; it is
-stored as `float(α)`, and any other value throws an `ArgumentError`.
+stored as `float(α)`, and any other value throws an `ArgumentError`. A call converts `α` to the
+argument's floating type, and ``α < 1`` must hold in that type too:
+`SnakeActivation(prevfloat(1.0))` has ``α = 1`` on a `Float32`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `sin`.
 """
@@ -157,7 +175,9 @@ struct GaussianActivation <: ScalarActivation end
 
 The real Gabor wavelet ``σ(x) = \\cos(ω_0 x) e^{-(s_0 x)^2}``. The frequency `ω₀` and the
 width parameter `s₀` are fixed, finite and positive; they are stored promoted to one floating
-type, and any other value throws an `ArgumentError`.
+type, and any other value throws an `ArgumentError`. A call converts both to the argument's
+floating type, and both must be finite in that type too: `GaborActivation(1e300, 0.7)` throws the
+`DomainError` of `cos` on a `Float32`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `cos`. So does a finite argument for
 which ``ω_0 x`` overflows, such as `floatmax(Float64)` with the default ``ω_0 = 2``.
