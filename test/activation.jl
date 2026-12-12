@@ -222,6 +222,17 @@ end
             @test abs(d - r) <= 16eps(T) * max(abs(r), 1)
         end
     end
+    # Below -floatmax(T)/2, y - |y| would overflow; the derivative of Swish, about 0 there, stays
+    # finite.
+    for T in (Float32, Float64), σ in (SwishActivation(), SwishActivation(1.5))
+
+        for x in (-floatmax(T), prevfloat(-floatmax(T) / 2))
+            d = ForwardDiff.derivative(σ, x)
+            @test typeof(d) === T
+            @test isfinite(d)
+            @test abs(d) <= floatmin(T)
+        end
+    end
     # A `Float32` dual number stays a `Float32` dual number.
     dual = ForwardDiff.Dual(0.3f0, 1.0f0)
     for σ in DEFAULTS

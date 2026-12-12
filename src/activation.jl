@@ -81,10 +81,12 @@ function (σ::SwishActivation)(x::Real)
     # s(βy) = e^{βm}/(1 + e^{-βa}) with m = (y - |y|)/2 and a = |y|, as for SiLU. β = c γ with
     # c the power of two at or below β, so c m and c a are exact and e^{βm} = (e^{cm})^γ carries
     # no rounding of the product βy, which the logistic function amplifies by up to |βy|.
+    # m is formed as y/2 - |y|/2, which stays finite where y - |y| overflows: on a
+    # `ForwardDiff.Dual`, c has zero partials, and an infinite m would give 0 ⋅ ∞ = NaN in them.
     c₀ = ldexp(one(σ.β), exponent(σ.β))
     c = convert(typeof(y), c₀)
     γ = convert(typeof(y), σ.β / c₀)
-    m = (y - abs(y)) / 2
+    m = y / 2 - abs(y) / 2
     a = abs(y)
     y * exp(c * m)^γ / (1 + exp(-c * a)^γ)
 end
@@ -109,11 +111,11 @@ end
 """
     SnakeActivation(α = 0.8)
 
-The Snake activation ``σ(x) = x + α \\sin^2 x``. The shape parameter `α` is fixed with
-``0 < α < 1``, which makes ``σ`` strictly monotone, ``σ'(x) = 1 + α \\sin 2x ≥ 1 - α > 0``; it is
-stored as `float(α)`, and any other value throws an `ArgumentError`. A call converts `α` to the
-argument's floating type, and ``α < 1`` must hold in that type too:
-`SnakeActivation(prevfloat(1.0))` has ``α = 1`` on a `Float32`.
+A Snake-type activation, the strictly monotone variant ``σ(x) = x + α \\sin^2 x``. The shape
+parameter `α` is fixed with ``0 < α < 1``, which makes ``σ`` strictly monotone,
+``σ'(x) = 1 + α \\sin 2x ≥ 1 - α > 0``; it is stored as `float(α)`, and any other value throws an
+`ArgumentError`. A call converts `α` to the argument's floating type, and ``α < 1`` must hold in
+that type too: `SnakeActivation(prevfloat(1.0))` has ``α = 1`` on a `Float32`.
 
 `NaN` gives `NaN`, and `±Inf` throws the `DomainError` of `sin`.
 """
