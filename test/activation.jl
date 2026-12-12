@@ -1,0 +1,256 @@
+using AbstractNeuralNetworks
+using AbstractNeuralNetworks: ScalarActivation
+using ForwardDiff
+using LinearAlgebra: svdvals
+using Random
+using Symbolics
+using Test
+
+setprecision(BigFloat, 512)
+
+const NEW_ACTIVATIONS = (:SiLUActivation, :SwishActivation, :MishActivation,
+    :SnakeActivation, :RationalActivation, :SinActivation, :GaussianActivation,
+    :GaborActivation)
+
+const DEFAULTS = (SiLUActivation(), SwishActivation(), MishActivation(), SnakeActivation(),
+    RationalActivation(), SinActivation(), GaussianActivation(), GaborActivation())
+
+# The relative bound holds where the function is well conditioned; Gaussian and Gabor take the
+# mixed bound only.
+relative_bound(σ) = !(σ isa GaussianActivation || σ isa GaborActivation)
+
+_logistic(x) = inv(1 + exp(-x))
+
+# The formula of each activation in `BigFloat`, with each shape parameter first rounded to the
+# precision `T` of the argument, as the activation converts it.
+reference(::SiLUActivation, x, T) = x * _logistic(x)
+reference(σ::SwishActivation, x, T) = x * _logistic(big(T(σ.β)) * x)
+reference(::MishActivation, x, T) = x * tanh(log1p(exp(x)))
+reference(σ::SnakeActivation, x, T) = x + big(T(σ.α)) * sin(x)^2
+reference(::RationalActivation, x, T) = (x + x^2 / 2 + x^3 / 4) / (1 + x^2 / 2)
+reference(::SinActivation, x, T) = sin(x)
+reference(::GaussianActivation, x, T) = exp(-x^2)
+function reference(σ::GaborActivation, x, T)
+    cos(big(T(σ.ω₀)) * x) * exp(-(big(T(σ.s₀)) * x)^2)
+end
+
+# The closed-form derivatives of the Stage 7 prototype (`act_vd`), with the shape parameters as
+# arguments, in `BigFloat`.
+function derivative_reference(::SiLUActivation, x, T)
+    s = _logistic(x)
+    s * (1 + x * (1 - s))
+end
+function derivative_reference(σ::SwishActivation, x, T)
+    β = big(T(σ.β))
+    s = _logistic(β * x)
+    s + β * x * s * (1 - s)
+end
+function derivative_reference(::MishActivation, x, T)
+    t = tanh(log1p(exp(x)))
+    t + x * (1 - t^2) * _logistic(x)
+end
+derivative_reference(σ::SnakeActivation, x, T) = 1 + big(T(σ.α)) * sin(2x)
+function derivative_reference(::RationalActivation, x, T)
+    P = x + x^2 / 2 + x^3 / 4
+    dP = 1 + x + 3x^2 / 4
+    Q = 1 + x^2 / 2
+    (dP * Q - P * x) / Q^2
+end
+derivative_reference(::SinActivation, x, T) = cos(x)
+derivative_reference(::GaussianActivation, x, T) = -2x * exp(-x^2)
+function derivative_reference(σ::GaborActivation, x, T)
+    ω = big(T(σ.ω₀))
+    s = big(T(σ.s₀))
+    (-ω * sin(ω * x) - 2s^2 * x * cos(ω * x)) * exp(-(s * x)^2)
+end
+
+function value_points(::Type{T}) where {T}
+    vcat(T.(range(-10, 10; length = 2001)),
+        T[1e-30, -1e-30, nextfloat(zero(T)), floatmin(T), 1e13, -1e13,
+            floatmax(T) / 4, -floatmax(T) / 4, 0])
+end
+
+@testset "Exported ScalarActivation subtypes with docstrings" begin
+    for name in NEW_ACTIVATIONS
+        @test name in names(AbstractNeuralNetworks)
+        type = getfield(AbstractNeuralNetworks, name)
+        @test type <: ScalarActivation
+        @test isstructtype(type)
+        @test Base.Docs.hasdoc(AbstractNeuralNetworks, name)
+    end
+end
+
+@testset "Values against the BigFloat reference" begin
+    instances = (DEFAULTS..., SwishActivation(1.5), SnakeActivation(0.5f0),
+        GaborActivation(3.0, 0.4))
+    for T in (Float32, Float64), σ in instances
+
+        failures = []
+        for x in value_points(T)
+            y = σ(x)
+            r = T(reference(σ, big(x), T))
+            ok = typeof(y) === T && isfinite(y) &&
+                 abs(y - r) <= 4eps(T) * max(abs(r), 1)
+            if relative_bound(σ) && abs(r) >= floatmin(T)
+                ok = ok && abs(y - r) <= 4eps(T) * abs(r)
+            end
+            ok || push!(failures, (x, y, r))
+        end
+        @test isempty(failures)
+        isempty(failures) || @info "value failures" σ T first(failures, 5)
+    end
+end
+
+@testset "Integer, Bool and non-concrete arguments" begin
+    for σ in DEFAULTS
+        @test σ(1) === σ(1.0)
+        @test σ(true) === σ(1.0)
+        v = Real[0.25]
+        @test σ(v[1]) === σ(0.25)
+    end
+    # `Main` of a test run need not load the package, so the type may print qualified.
+    no_method = r"^MethodError: no method matching \(::(AbstractNeuralNetworks\.)?SiLUActivation\)\(::Complex\{Int64\}\)"
+    @test_throws no_method SiLUActivation()(1 + 2im)
+end
+
+@testset "NaN and ±Inf give the IEEE result of the formula" begin
+    for T in (Float32, Float64)
+        for σ in DEFAULTS
+            @test isnan(σ(T(NaN)))
+            @test typeof(σ(T(NaN))) === T
+        end
+        for σ in (SiLUActivation(), SwishActivation(), MishActivation())
+            @test σ(T(Inf)) === T(Inf)
+            @test isnan(σ(-T(Inf)))
+        end
+        @test isnan(RationalActivation()(T(Inf)))
+        @test isnan(RationalActivation()(-T(Inf)))
+        @test GaussianActivation()(T(Inf)) === zero(T)
+        @test GaussianActivation()(-T(Inf)) === zero(T)
+        for (σ, f) in ((SnakeActivation(), "sin"), (SinActivation(), "sin"),
+            (GaborActivation(), "cos"))
+            phrase = Regex("^DomainError with -?Inf:\\n$f\\(x\\) is only defined for finite x")
+            @test_throws phrase σ(T(Inf))
+            @test_throws phrase σ(-T(Inf))
+        end
+    end
+end
+
+# The `ArgumentError` of a call, or `nothing` where the call returns.
+function argument_error(f)
+    try
+        f()
+        nothing
+    catch err
+        err isa ArgumentError ? err : rethrow()
+    end
+end
+
+@testset "Shape parameters are validated at construction" begin
+    @test SwishActivation() isa SwishActivation{Float64}
+    @test SwishActivation().β === 2.0
+    @test SwishActivation(2) isa SwishActivation{Float64}
+    @test SwishActivation(2).β === 2.0
+    @test SnakeActivation() isa SnakeActivation{Float64}
+    @test SnakeActivation().α === 0.8
+    @test SnakeActivation(0.5f0) isa SnakeActivation{Float32}
+    @test SnakeActivation(0.5f0).α === 0.5f0
+    @test GaborActivation() isa GaborActivation{Float64}
+    @test (GaborActivation().ω₀, GaborActivation().s₀) === (2.0, 0.7)
+    @test GaborActivation(2, 0.7f0) isa GaborActivation{Float32}
+    @test (GaborActivation(2, 0.7f0).ω₀, GaborActivation(2, 0.7f0).s₀) === (2.0f0, 0.7f0)
+
+    refused = [
+        [(() -> SwishActivation(β), r"^SwishActivation needs a finite β > 0, got β = ")
+         for β in (0, -1, NaN, Inf)]...,
+        [(() -> SnakeActivation(α), r"^SnakeActivation needs 0 < α < 1, got α = ")
+         for α in (0, 1, 1.0, -0.2, 1.5, NaN)]...,
+        [(() -> GaborActivation(ω₀, 0.7),
+             r"^GaborActivation needs a finite ω₀ > 0, got ω₀ = ")
+         for ω₀ in (0, -2, Inf)]...,
+        [(() -> GaborActivation(2.0, s₀),
+             r"^GaborActivation needs a finite s₀ > 0, got s₀ = ")
+         for s₀ in (0, -0.7, NaN)]...
+    ]
+    for (call, phrase) in refused
+        err = argument_error(call)
+        @test err isa ArgumentError
+        @test err !== nothing && occursin(phrase, err.msg)
+    end
+end
+
+@testset "Snake is strictly monotone" begin
+    for α in (0.8, 0.5)
+        σ = α == 0.8 ? SnakeActivation() : SnakeActivation(α)
+        d = [ForwardDiff.derivative(σ, x) for x in range(-10, 10; length = 2001)]
+        @test eltype(d) === Float64
+        @test all(>=(1 - α - 8eps(Float64)), d)
+        @test abs(minimum(d) - (1 - α)) <= 1e-5
+    end
+end
+
+@testset "Derivatives through ForwardDiff" begin
+    # SiLU, Swish(2), Mish, Snake, Rational, Sin, Gaussian, Gabor; Mish's is tanh(log 2).
+    at_zero = (1 / 2, 1 / 2, 3 / 5, 1, 1, 1, 0, 0)
+    for T in (Float32, Float64), (σ, d0) in zip(DEFAULTS, at_zero)
+
+        for x in T.((-1.3, 0, 0.25, 1.7))
+            d = ForwardDiff.derivative(σ, x)
+            r = T(derivative_reference(σ, big(x), T))
+            @test typeof(d) === T
+            @test abs(d - r) <= 16eps(T) * max(abs(r), 1)
+        end
+        @test abs(ForwardDiff.derivative(σ, zero(T)) - d0) <= 16eps(T)
+    end
+    # A `Float32` dual number stays a `Float32` dual number.
+    dual = ForwardDiff.Dual(0.3f0, 1.0f0)
+    for σ in DEFAULTS
+        @test ForwardDiff.valtype(typeof(σ(dual))) === Float32
+    end
+end
+
+@testset "Evaluation on Symbolics.Num" begin
+    Symbolics.@variables z
+    for σ in DEFAULTS
+        y = σ(z)
+        @test y isa Num
+        f = build_function(y, z; expression = Val(false))
+        for x in (-3.1, -0.4, 0.0, 0.25, 2.7)
+            @test abs(f(x) - σ(x)) <= 4eps(Float64) * max(abs(σ(x)), 1)
+        end
+    end
+end
+
+@testset "Dense with each new activation" begin
+    for T in (Float32, Float64), σ in DEFAULTS
+
+        layer = Dense(2, 3, σ)
+        ps = initialparameters(Random.Xoshiro(0), GlorotUniform(), layer, CPU(), T)
+        x = T[0.3, -0.7]
+        y = layer(x, ps)
+        @test y isa Vector{T}
+        @test length(y) == 3
+        @test y == σ.(ps.W * x .+ ps.b)
+    end
+end
+
+# The negative control of a trainable shape: a scale `λ` of the pre-activation, `a σ(λ (w x + b))`,
+# makes `(w, b, λ) → (c w, c b, λ / c)` a gauge, so the Jacobian with respect to the parameters has
+# a null direction; with a fixed activation it has full column rank.
+@testset "Gauge negative control for a trainable scale" begin
+    σ = SiLUActivation()
+    for (T, gauge_bound) in ((Float64, 1e-14), (Float32, 1e-6))
+        xs = T.(range(-1, 1; length = 12))
+        trainable(p) = [p[1] * σ(p[4] * (p[2] * x + p[3])) for x in xs]
+        fixed(p) = [p[1] * σ(p[2] * x + p[3]) for x in xs]
+        J_trainable = ForwardDiff.jacobian(trainable, T[0.8, 1.3, -0.4, 1.7])
+        J_fixed = ForwardDiff.jacobian(fixed, T[0.8, 1.3, -0.4])
+        @test eltype(J_trainable) === T
+        @test eltype(J_fixed) === T
+        s_trainable = svdvals(J_trainable)
+        s_fixed = svdvals(J_fixed)
+        @test eltype(s_trainable) === T
+        @test s_trainable[end] / s_trainable[1] < gauge_bound
+        @test s_fixed[end] / s_fixed[1] > 1e-2
+    end
+end
