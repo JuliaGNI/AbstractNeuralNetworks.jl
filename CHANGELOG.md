@@ -10,8 +10,8 @@
   applies it elementwise. The shape parameters are fixed: `SwishActivation(β = 2.0)` with a finite
   `β > 0`, `SnakeActivation(α = 0.8)` with `0 < α < 1`, which keeps Snake strictly monotone, and
   `GaborActivation(ω₀ = 2.0, s₀ = 0.7)` with finite positive values; a constructor throws an
-  `ArgumentError` for any other value. A shape parameter is converted to the precision of the
-  argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
+  `ArgumentError` for any other value. On the CPU, a shape parameter is converted to the precision
+  of the argument, so a `Float32` input gives a `Float32` result. The formulas hold no branch on the
   value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
   The tests compare the values in `Float32` and `Float64` with a 512-bit reference on 2001 points
   of `[-10, 10]` and at tiny, large and extreme arguments: on these points each agrees to

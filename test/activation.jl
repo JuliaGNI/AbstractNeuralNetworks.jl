@@ -299,6 +299,25 @@ end
     end
 end
 
+# The argument's floating type, not the type of the stored shape parameters, sets the type of the
+# value and of its ForwardDiff derivatives: the defaults store `Float64` parameters, and a
+# `Float16`, `Float32` or `BigFloat` argument keeps its type. The second derivative is checked
+# where it is claimed, for SiLU and Swish.
+@testset "The argument's type sets the result type" begin
+    for σ in DEFAULTS, T in (Float16, Float32, Float64, BigFloat)
+
+        x = T(0.3)
+        @test @inferred(σ(x)) isa T
+        @test @inferred(ForwardDiff.derivative(σ, x)) isa T
+    end
+    for σ in (SiLUActivation(), SwishActivation(), SwishActivation(1.5)),
+        T in (Float16, Float32, Float64, BigFloat)
+
+        x = T(0.3)
+        @test @inferred(ForwardDiff.derivative(t -> ForwardDiff.derivative(σ, t), x)) isa T
+    end
+end
+
 @testset "Evaluation on Symbolics.Num" begin
     Symbolics.@variables z
     for σ in DEFAULTS
