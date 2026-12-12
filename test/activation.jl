@@ -191,10 +191,13 @@ end
 @testset "Snake is strictly monotone" begin
     for α in (0.8, 0.5)
         σ = α == 0.8 ? SnakeActivation() : SnakeActivation(α)
-        d = [ForwardDiff.derivative(σ, x) for x in range(-10, 10; length = 2001)]
+        xs = range(-10, 10; length = 2001)
+        d = [ForwardDiff.derivative(σ, x) for x in xs]
         @test eltype(d) === Float64
         @test all(>=(1 - α - 8eps(Float64)), d)
-        @test abs(minimum(d) - (1 - α)) <= 1e-5
+        # σ' = 1 + α sin 2x ≤ 1 - α + 2α (x - x₀)² near a minimum x₀, which lies within h/2 of
+        # a grid point of step h.
+        @test abs(minimum(d) - (1 - α)) <= 2α * (step(xs) / 2)^2 + 8eps(Float64)
     end
 end
 
@@ -263,13 +266,35 @@ end
             @test abs(d2_sym(x) - T(β) / 2) <= 4eps(T)
         end
         # The Hessian of p ↦ σ(w x + b) in p = (w, x, b) at x = 0: w x is -0.0 for w < 0.
-        for T in (Float32, Float64), (w, b) in ((-1, 0), (-1, -0.0), (1, 0))
+        for T in (Float32, Float64), (w, b) in ((-2, 0), (-2, -0.0), (0.5, 0))
 
             H = ForwardDiff.hessian(p -> σ(p[1] * p[2] + p[3]), T[w, 0, b])
             h = T(β) / 2
             H_ref = T[0 1/2 0; 1/2 w^2*h w*h; 0 w*h h]
             @test eltype(H) === T
             @test all(abs.(H - H_ref) .<= 4eps(T))
+        end
+    end
+end
+
+# Where e^{-β|x|} underflows, the nested ForwardDiff second derivative of Swish stays finite and
+# agrees with σ'' = β s (1 - s) (2 + β x (1 - 2s)), s = s(βx), from 30 to ±floatmax(T). The
+# reference takes s (1 - s) = e^{-β|x|}/(1 + e^{-β|x|})² and 1 - 2s = -tanh(βx/2), since 1 - s
+# cancels to 0 in `BigFloat` at large βx.
+@testset "Second derivative of Swish where the exponential underflows" begin
+    for T in (Float32, Float64), σ in (SwishActivation(), SwishActivation(1.5))
+
+        β = big(T(σ.β))
+        for x₀ in T[30, 60, 120, 400, 1e13, floatmax(T)], x in (x₀, -x₀)
+
+            d2 = ForwardDiff.derivative(t -> ForwardDiff.derivative(σ, t), x)
+            r = setprecision(BigFloat, 512) do
+                e = exp(-β * abs(big(x)))
+                T(β * e / (1 + e)^2 * (2 - β * big(x) * tanh(β * big(x) / 2)))
+            end
+            @test typeof(d2) === T
+            @test isfinite(d2)
+            @test abs(d2 - r) <= 16eps(T) * max(abs(r), floatmin(T))
         end
     end
 end

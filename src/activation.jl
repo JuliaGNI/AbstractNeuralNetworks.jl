@@ -79,11 +79,13 @@ end
 function (σ::SwishActivation)(x::Real)
     y = float(x)
     # s(βy) = e^{βm}/(1 + e^{-βa}) with m = (y - |y|)/2 and a = |y|, as for SiLU. β = c γ with
-    # c the power of two at or below β, so c m and c a are exact and e^{βm} = (e^{cm})^γ carries
+    # c the power of two at or below β/2, so c m and c a are exact and e^{βm} = (e^{cm})^γ carries
     # no rounding of the product βy, which the logistic function amplifies by up to |βy|.
+    # γ ≥ 2 keeps the second derivative of u^γ, γ(γ - 1)u^{γ - 2}, finite where u = e^{cm} or
+    # u = e^{-ca} underflows to 0; for γ < 2 it is ∞ there, and its product with 0 is NaN.
     # m is formed as y/2 - |y|/2, which stays finite where y - |y| overflows: on a
     # `ForwardDiff.Dual`, c has zero partials, and an infinite m would give 0 ⋅ ∞ = NaN in them.
-    c₀ = ldexp(one(σ.β), exponent(σ.β))
+    c₀ = ldexp(one(σ.β), exponent(σ.β) - 1)
     c = convert(typeof(y), c₀)
     γ = convert(typeof(y), σ.β / c₀)
     m = y / 2 - abs(y) / 2

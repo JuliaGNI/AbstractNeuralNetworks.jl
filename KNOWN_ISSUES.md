@@ -36,20 +36,6 @@
 - **kind:** defect
 - **found:** #65
 
-### K5 · The nested `ForwardDiff` second derivative of `SwishActivation` is `NaN` where `e^{-c|x|}` underflows.
-
-- **location:** `src/activation.jl` `function (σ::SwishActivation)(x::Real)`
-- **evidence:** the form `exp(c * m)^γ / (1 + exp(-c * a)^γ)` raises an underflowed `0` to the
-  power `γ`, and the second derivative of `u^γ` at `u = 0` holds `0^(γ - 2) = Inf` times `0`.
-  `ForwardDiff.derivative(t -> ForwardDiff.derivative(SwishActivation(), t), x)` gives `NaN` at
-  `x = ±60f0`, where the `Float64` call gives `-1.81e-50`, and at `±400.0`, where the true value
-  is below `floatmin(Float64)`; it gives `-1.0157552f-24` at `±30f0` and `-2.80e-102` at
-  `±120.0`. `SiLUActivation` has no power and gives a finite value at every point tried. The
-  first derivative of `SwishActivation` is finite at every finite argument tried, `±floatmax(T)`
-  included.
-- **kind:** defect
-- **found:** 2026-12-12, a limit of the power-of-two split `β = c γ` that keeps `βx` unrounded
-
 ### K6 · Nested `ForwardDiff` derivatives of order three and higher at exactly `-0.0` are wrong for `SiLUActivation`, `SwishActivation` and `MishActivation`.
 
 - **location:** `src/activation.jl` `function (::SiLUActivation)(x::Real)`
@@ -62,3 +48,16 @@
 - **kind:** defect
 - **found:** 2026-12-12, a limit of the branch-free form with `abs` in an exponent, which the
   evaluation on `Symbolics.Num` requires
+
+### K7 · The nested `ForwardDiff` third derivative of `SwishActivation` is `NaN` where `e^{-c|x|}` underflows, for `β/c < 3`.
+
+- **location:** `src/activation.jl` `function (σ::SwishActivation)(x::Real)`
+- **evidence:** the form `exp(c * m)^γ / (1 + exp(-c * a)^γ)` takes `c` as the power of two at or
+  below `β/2`, so `γ = β/c` lies in `[2, 4)` and the first and the second derivative of `u^γ` stay
+  finite at an underflowed `u = 0`. The third holds `γ(γ - 1)(γ - 2) u^(γ - 3)`, which is `Inf`
+  times `0` at `u = 0` for `γ < 3`. Three nested `ForwardDiff.derivative` calls give `NaN` for
+  `SwishActivation()` (`γ = 2`) from `|x| = 88.8` in `Float32` and at `x = ±800.0`, and for
+  `SwishActivation(2.5)` at `800.0`; they give `0.0` at `700.0`, and `SwishActivation(1.5)`
+  (`γ = 3`) and `SiLUActivation` give no `NaN` on 4001 points of `[-200, 200]` in `Float32`.
+- **kind:** defect
+- **found:** #68, a limit of the power-of-two split `β = c γ` that keeps `βx` unrounded
