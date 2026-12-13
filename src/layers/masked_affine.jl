@@ -38,7 +38,10 @@ function MaskedAffine(mask::AbstractMatrix{Bool}; use_bias::Bool = true)
         throw(ArgumentError("MaskedAffine needs a nonempty mask, got size $((n, m))"))
     entries = findall(mask)
     columns = [I[2] for I in entries]
-    rows = [findall(I -> I[1] == i, entries) for i in 1:n]
+    rows = [Int[] for _ in 1:n]
+    for (k, I) in enumerate(entries)
+        push!(rows[I[1]], k)
+    end
     return MaskedAffine{m, n, use_bias}(columns, rows)
 end
 

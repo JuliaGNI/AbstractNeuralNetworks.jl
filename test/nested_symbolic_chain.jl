@@ -186,6 +186,14 @@ end
     @test r4.linear == 5:7
     @test FlatParameters(p4)[r4.linear] == linear_block(c4, p4)
 
+    c5 = NestedSymbolicChain(PolynomialLayer(1, 1), Linear(1, 2),
+        DictionaryLayer(2, (exp, sin)), MaskedAffine(Bool[1 1; 0 1]))
+    p5 = initialparameters(Xoshiro(0), GlorotUniform(), c5, CPU(), Float64)
+    r5 = parameter_partition(c5, p5)
+    @test r5.nonlinear == 1:2
+    @test r5.linear == 3:7
+    @test FlatParameters(p5)[r5.linear] == linear_block(c5, p5)
+
     @test_throws r"^ArgumentError: parameter_partition: the parameters have 19 entries" parameter_partition(
         c1, p2)
 end

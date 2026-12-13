@@ -127,7 +127,7 @@ end
 _readout(n, out_dim, bias::Bool) = bias ? Affine(n, out_dim) : Linear(n, out_dim)
 
 _is_linear_readout(::AbstractLayer) = false
-_is_linear_readout(::Union{Linear, Affine}) = true
+_is_linear_readout(::Union{Linear, Affine, MaskedAffine}) = true
 
 """
     parameter_partition(chain::NestedSymbolicChain, ps::NetworkParameters)
@@ -136,8 +136,8 @@ Split the flat parameters of `chain` into the block that the output depends on l
 rest. It returns `(; nonlinear, linear)`, two `UnitRange{Int}` of indices into `flatten(ps)` and
 `FlatParameters(ps)` of `NeuralNetworkParameters`.
 
-When the last layer is a `Linear` or an `Affine`, `linear` is the range of its parameters, the
-bias of an `Affine` included; for any other last layer, a `Dense` with another activation
+When the last layer is a `Linear`, an `Affine` or a `MaskedAffine`, `linear` is the range of its
+parameters, the bias included; for any other last layer, a `Dense` with another activation
 included, `linear` is the empty range after the last index. `nonlinear` is every index before
 `linear`. It throws an `ArgumentError` when the flat length of `ps` differs from
 `parameterlength(chain)`.

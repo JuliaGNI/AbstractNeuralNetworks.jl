@@ -99,5 +99,5 @@
   `[sin(0.3), cos(-0.7)]`, and `ProductLayer(2; pairs = [(true, 2)])([0.3, -0.7], NamedTuple())`
   gives `[0.3, -0.7, -0.21]`; neither throws `ArgumentError`.
 - **kind:** found late
-- **found:** 2026-12-13, a limit of the index check that the decision on the ANN2 fix round
-  prescribes: an index is valid when `c isa Integer && c ≥ 1` (and `c ≤ m`)
+- **found:** 2026-12-13, a limit of the decided index check: an index is valid when
+  `c isa Integer && c ≥ 1` (and `c ≤ m`)

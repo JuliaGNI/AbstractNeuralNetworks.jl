@@ -9,8 +9,9 @@ products ``x_i x_j`` of the given `pairs`, in their order:
 `pairs` is a vector of index pairs `(i, j)`. With `pairs = nothing`, the pairs are every `(i, j)`
 with `1 ≤ i < j ≤ m`, in lexicographic order, so the default holds no square; an explicit `(i, i)`
 gives the square ``x_i^2``, and an empty vector gives the identity. The constructor throws an
-`ArgumentError` unless `m ≥ 1` and every index is an integer in `1:m`; the layer throws a
-`DimensionMismatch` for an input whose length is not `m`. The parameters are `NamedTuple()`.
+`ArgumentError` unless `m ≥ 1`, `pairs` is a vector of 2-tuples and every index is an integer in
+`1:m`; the layer throws a `DimensionMismatch` for an input whose length is not `m`. The
+parameters are `NamedTuple()`.
 
 # Examples
 
@@ -34,7 +35,10 @@ function ProductLayer(m::Integer; pairs = nothing)
     _pairs = if pairs === nothing
         [(i, j) for i in 1:m for j in (i + 1):m]
     else
-        # Check the indices as given, so a non-integer index fails here and not in the conversion.
+        # Check the shape and the indices as given, so a malformed pair or a non-integer index
+        # fails here and not in the conversion.
+        pairs isa AbstractVector && all(p -> p isa Tuple{Any, Any}, pairs) ||
+            throw(ArgumentError("ProductLayer needs `pairs` as a vector of pairs (i, j)"))
         all(p -> _is_index(p[1], m) && _is_index(p[2], m), pairs) || throw(ArgumentError(
             "ProductLayer needs every index of `pairs` to be an integer in 1:$m"))
         Vector{Tuple{Int, Int}}(pairs)

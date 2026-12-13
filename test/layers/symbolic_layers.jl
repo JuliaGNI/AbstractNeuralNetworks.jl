@@ -116,6 +116,10 @@ end
     for pairs in ([(1, 2.5)], [(1.5, 2)], [(1, 0)])
         @test_throws r"^ArgumentError: ProductLayer needs every index" ProductLayer(3; pairs)
     end
+    for pairs in ([(1,)], [(1, 2, 3)], [[1, 2]], ((1, 2),))
+        @test_throws r"^ArgumentError: ProductLayer needs `pairs` as a vector of pairs" ProductLayer(
+            3; pairs)
+    end
     @test ProductLayer(Int32(3)) isa ProductLayer{3, 6}
     @test ProductLayer(Int32(3)) isa AbstractNeuralNetworks.AbstractExplicitLayer{3, 6}
     @test_throws r"^ArgumentError: ProductLayer needs m ≥ 1" ProductLayer(0)
