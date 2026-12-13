@@ -14,6 +14,10 @@ c = Chain(Dense(2, 2, x -> x),
 
 @test eachindex(c) == 1:3
 
+# A chain maps from the input dimension of its first layer to the output dimension of its last.
+@test input_dimension(Chain(Dense(3, 4, tanh), Affine(4, 5), Linear(5, 2))) == 3
+@test output_dimension(Chain(Dense(3, 4, tanh), Affine(4, 5), Linear(5, 2))) == 2
+
 p2 = initialparameters(Random.default_rng(), OneInitializer(), c, CPU(), Float64)
 
 @test Chain(Dense(2, 2, IdentityActivation()), Dense(2, 2, IdentityActivation())) ==

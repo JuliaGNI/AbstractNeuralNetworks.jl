@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Breaking Changes
+
+- **`input_dimension` and `output_dimension` take a `Chain`.** They return the input dimension
+  of the chain's first layer and the output dimension of its last layer. `SymbolicNeuralNetworks`
+  0.10 defines the same two methods itself, so it fails to precompile against this release; a
+  `SymbolicNeuralNetworks` release that drops its copies follows. That is why this needs a
+  breaking release.
+
 ## [0.10.1] — 2026-12-13
 
 ### New Features
