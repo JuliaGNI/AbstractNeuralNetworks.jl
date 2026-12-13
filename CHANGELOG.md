@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased]
+
+### New Features
+
+- **Eight fixed-shape smooth activations: `SiLUActivation`, `SwishActivation`, `MishActivation`,
+  `SnakeActivation`, `RationalActivation`, `SinActivation`, `GaussianActivation` and
+  `GaborActivation`.** Each is a `ScalarActivation` on one `Real` argument, so `Dense(m, n, σ)`
+  applies it elementwise. The shape parameters are fixed: `SwishActivation(β = 2f0)` with a finite
+  `β > 0`, `SnakeActivation(α = 0.8f0)` with `0 < α < 1`, which keeps Snake strictly monotone, and
+  `GaborActivation(ω₀ = 2f0, s₀ = 0.7f0)` with finite positive values; a constructor throws an
+  `ArgumentError` for any other value. The defaults are `Float32`; a parameter you pass keeps its
+  own type (`float(β)`), and Gabor takes an omitted s₀ as 0.7 in the floating type of ω₀ and
+  promotes ω₀ and s₀ to one type. Each call converts the
+  parameters to the precision of the argument, so a `Float16`, `Float32`, `Float64` or `BigFloat`
+  input gives a result of that type. The formulas hold no branch on the
+  value, so each activation evaluates on a `Symbolics.Num`, and `ForwardDiff` differentiates it.
+  The tests compare the values in `Float32` and `Float64` with a 512-bit reference on 2001 points
+  of `[-10, 10]` and at tiny, large and extreme arguments: on these points each agrees to
+  `4 eps(T) max(|σ(x)|, 1)`, and, except for `GaussianActivation` and `GaborActivation`, to a
+  relative `4 eps(T)` wherever the reference is a normal number. `RationalActivation` is evaluated
+  in a form that does not overflow in `Float32` at large `|x|`, and `SwishActivation` in a form
+  that does not round `βx`. `SiLUActivation` and `SwishActivation` evaluate the logistic factor
+  without an overflowing exponential, so their `ForwardDiff` derivative stays finite at large
+  negative arguments, and with `|x|` only in an exponent, so `ForwardDiff` and `Symbolics` give
+  their first and second derivatives at a pre-activation of `±0` to rounding; `±Inf` gives `NaN`.
+  `ForwardDiff` and `Symbolics` are new test dependencies; the package itself gains none.
+
 ## [0.10.0] — 2026-11-09
 
 ### Breaking Changes
