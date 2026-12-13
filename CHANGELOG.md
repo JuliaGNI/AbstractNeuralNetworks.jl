@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### New Features
+
+- **Composable symbolic layers `PolynomialLayer`, `ProductLayer`, `DictionaryLayer` and
+  `MaskedAffine`, and the chain `NestedSymbolicChain` with the constructors `nested_symbolic_pr`
+  and `nested_symbolic_prp` and the split `parameter_partition`.** The layers build nested
+  symbolic expressions — polynomials, affine maps, a dictionary of elementary functions, pairwise
+  products — on one input vector. `PolynomialLayer(m, degree; include_constant = false)` lists the
+  monomials of total degree `1` to `degree` by degree, with `x_1` before `x_2`;
+  `ProductLayer(m; pairs)` appends the products of the given pairs, by default all `i < j`;
+  `DictionaryLayer(m, ops; channels)` applies `ops[k]` to `x[channels[k]]` and lets the op results
+  decide the element type; `MaskedAffine(mask; use_bias = true)` is an affine map with a free
+  weight only where `mask` is true, so a masked-out `NaN` does not reach the output. The first
+  three have no parameters. `NestedSymbolicChain(layers...)` checks that the dimensions of
+  neighbouring layers agree, and its parameters and call are those of `Chain(layers...)`.
+  `nested_symbolic_pr` builds polynomial, affine, dictionary and readout; `nested_symbolic_prp`
+  adds a product or polynomial layer before the readout. `parameter_partition(chain, ps)` returns
+  the flat index ranges of the parameters of a `Linear` or `Affine` readout and of the rest, for
+  a variable projection that solves the linear block. Every layer and chain evaluates on
+  `Symbolics.Num`, `ForwardDiff.Dual`, `Float32` and `Float64`. The package gains no dependency.
+
 ## [0.10.1] — 2026-12-13
 
 ### New Features
