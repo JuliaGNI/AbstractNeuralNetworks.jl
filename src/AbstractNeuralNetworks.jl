@@ -56,9 +56,22 @@ include("layers/dense.jl")
 include("layers/affine.jl")
 include("layers/linear.jl")
 
+export PolynomialLayer, ProductLayer, DictionaryLayer, MaskedAffine
+
+include("layers/polynomial.jl")
+include("layers/product.jl")
+include("layers/dictionary.jl")
+include("layers/masked_affine.jl")
+
 export Chain
 
 include("chain.jl")
+
+using NeuralNetworkParameters: parameterlayout, parameterrange
+
+export NestedSymbolicChain, nested_symbolic_pr, nested_symbolic_prp, parameter_partition
+
+include("nested_symbolic_chain.jl")
 
 include("pullback_for_applychain.jl")
 
