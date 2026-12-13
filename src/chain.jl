@@ -33,6 +33,16 @@ Base.length(c::Chain) = length(c.layers)
 Base.iterate(c::Chain, i = 1) = i > length(c) ? nothing : (layer(c, i), i+1)
 Base.eachindex(c::Chain) = 1:length(c)
 
+"""
+    input_dimension(c::Chain)
+    output_dimension(c::Chain)
+
+The dimensions a `Chain` maps between: the input dimension of its first layer and the output
+dimension of its last layer.
+"""
+input_dimension(c::Chain) = input_dimension(c.layers[begin])
+output_dimension(c::Chain) = output_dimension(c.layers[end])
+
 Base.isequal(c1::Chain, c2::Chain) = isequal(layers(c1), layers(c2))
 Base.:(==)(c1::Chain, c2::Chain) = (layers(c1) == layers(c2))
 
