@@ -41,7 +41,9 @@ end
 function (layer::ProductLayer{M})(x::AbstractVector, ps::NamedTuple) where {M}
     length(x) == M || throw(DimensionMismatch(
         "ProductLayer expects an input of length $M, got $(length(x))"))
-    return vcat(x, map(p -> x[p[1]] * x[p[2]], layer.pairs))
+    pairs = layer.pairs
+    return [k ≤ M ? x[k] : x[pairs[k - M][1]] * x[pairs[k - M][2]]
+            for k in 1:(M + length(pairs))]
 end
 
 function initialparameters(::AbstractRNG, ::Initializer, ::ProductLayer,

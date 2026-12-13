@@ -3,10 +3,10 @@
 
 A model that applies its layers in order, as a [`Chain`](@ref) does, to build a nested symbolic
 expression, such as a polynomial, an affine map, a dictionary of elementary functions and a linear
-readout. Its parameters and its call are those of `Chain(layers...)`: [`initialparameters`](@ref) returns a `NetworkParameters` keyed
-`L1, …, Ln`, `chain(x, ps)` applies the layers in order, and `parameterlength` is the sum over
-the layers. [`parameter_partition`](@ref) splits its flat parameters into the block of a linear
-readout and the rest.
+readout. Its parameters and its call are those of `Chain(layers...)`:
+[`initialparameters`](@ref) returns a `NetworkParameters` keyed `L1, …, Ln`, `chain(x, ps)` applies
+the layers in order, and `parameterlength` is the sum over the layers. [`parameter_partition`](@ref)
+splits its flat parameters into the block of a linear readout and the rest.
 
 The constructor throws an `ArgumentError` for no layer, and a `DimensionMismatch` when the
 `output_dimension` of a layer differs from the `input_dimension` of the next.

@@ -49,9 +49,9 @@ function (layer::MaskedAffine{M, N})(x::AbstractVector, ps::NamedTuple) where {M
         "MaskedAffine expects an input of length $M, got $(length(x))"))
     w = ps.w
     z = zero(eltype(w)) * zero(first(x))
-    y = [foldl((acc, k) -> acc + w[k] * x[layer.columns[k]], layer.rows[i]; init = z)
-         for i in 1:N]
-    return usebias(layer) ? y .+ ps.b : y
+    return [foldl((acc, k) -> acc + w[k] * x[layer.columns[k]], layer.rows[i];
+                init = usebias(layer) ? ps.b[i] + z : z)
+            for i in 1:N]
 end
 
 function initialparameters(rng::AbstractRNG, init::Initializer, layer::MaskedAffine{M, N},

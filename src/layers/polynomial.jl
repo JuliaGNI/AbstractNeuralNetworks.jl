@@ -41,7 +41,7 @@ function PolynomialLayer(m::Integer, degree::Integer; include_constant::Bool = f
                  if lowest ≤ sum(e) ≤ degree]
     # By total degree, then decreasing lexicographic order of `e`, so `x_1` precedes `x_2`.
     sort!(exponents; by = e -> (sum(e), map(-, e)))
-    return PolynomialLayer{m, length(exponents)}(exponents)
+    return PolynomialLayer{Int(m), length(exponents)}(exponents)
 end
 
 # The product of the factors with a positive exponent; the empty product of the constant is `one`.

@@ -37,6 +37,10 @@ const NP = NamedTuple()
         [x1, x2, x3, x1 * x1, x1 * x2, x1 * x3, x2 * x2, x2 * x3, x3 * x3])
     @test output_dimension(l3) == 9
 
+    l32 = PolynomialLayer(Int32(2), Int32(2))
+    @test l32 isa PolynomialLayer{2, 5}
+    @test l32([x1, x2], NP) == y
+
     for layer in (l, lc, l1, l3)
         @test initialparameters(Xoshiro(0), GlorotUniform(), layer, CPU(), Float64) ===
               NamedTuple()
