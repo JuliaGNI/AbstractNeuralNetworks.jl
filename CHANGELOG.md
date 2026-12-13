@@ -20,7 +20,8 @@
   adds a product or polynomial layer before the readout. `parameter_partition(chain, ps)` returns
   the flat index ranges of the parameters of a `Linear` or `Affine` readout and of the rest, for
   a variable projection that solves the linear block. Every layer and chain evaluates on
-  `Symbolics.Num`, `ForwardDiff.Dual`, `Float32` and `Float64`. The package gains no dependency.
+  `Symbolics.Num`, `ForwardDiff.Dual`, `Float32` and `Float64`, has an `update!` method, and
+  compares by value with `==`. The package gains no dependency.
 
 ## [0.10.1] — 2026-12-13
 

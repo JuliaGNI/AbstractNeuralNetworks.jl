@@ -9,7 +9,7 @@ products ``x_i x_j`` of the given `pairs`, in their order:
 `pairs` is a vector of index pairs `(i, j)`. With `pairs = nothing`, the pairs are every `(i, j)`
 with `1 ≤ i < j ≤ m`, in lexicographic order, so the default holds no square; an explicit `(i, i)`
 gives the square ``x_i^2``, and an empty vector gives the identity. The constructor throws an
-`ArgumentError` unless `m ≥ 1` and every index lies in `1:m`; the layer throws a
+`ArgumentError` unless `m ≥ 1` and every index is an integer in `1:m`; the layer throws a
 `DimensionMismatch` for an input whose length is not `m`. The parameters are `NamedTuple()`.
 
 # Examples
@@ -31,12 +31,18 @@ end
 
 function ProductLayer(m::Integer; pairs = nothing)
     m ≥ 1 || throw(ArgumentError("ProductLayer needs m ≥ 1 inputs, got m = $m"))
-    _pairs = pairs === nothing ? [(i, j) for i in 1:m for j in (i + 1):m] :
-             Vector{Tuple{Int, Int}}(pairs)
-    all(p -> 1 ≤ p[1] ≤ m && 1 ≤ p[2] ≤ m, _pairs) ||
-        throw(ArgumentError("ProductLayer needs every index of `pairs` in 1:$m"))
-    return ProductLayer{m, m + length(_pairs)}(_pairs)
+    _pairs = if pairs === nothing
+        [(i, j) for i in 1:m for j in (i + 1):m]
+    else
+        # Check the indices as given, so a non-integer index fails here and not in the conversion.
+        all(p -> _is_index(p[1], m) && _is_index(p[2], m), pairs) || throw(ArgumentError(
+            "ProductLayer needs every index of `pairs` to be an integer in 1:$m"))
+        Vector{Tuple{Int, Int}}(pairs)
+    end
+    return ProductLayer{Int(m), Int(m) + length(_pairs)}(_pairs)
 end
+
+_is_index(i, m) = i isa Integer && 1 ≤ i ≤ m
 
 function (layer::ProductLayer{M})(x::AbstractVector, ps::NamedTuple) where {M}
     length(x) == M || throw(DimensionMismatch(
@@ -52,3 +58,13 @@ function initialparameters(::AbstractRNG, ::Initializer, ::ProductLayer,
 end
 
 parameterlength(::ProductLayer) = 0
+
+update!(::ProductLayer, ::NamedTuple, ::NamedTuple, ::AbstractFloat) = nothing
+
+function Base.:(==)(a::ProductLayer, b::ProductLayer)
+    return input_dimension(a) == input_dimension(b) && a.pairs == b.pairs
+end
+
+function Base.hash(l::ProductLayer, h::UInt)
+    return hash(l.pairs, hash(input_dimension(l), hash(:ProductLayer, h)))
+end

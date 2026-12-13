@@ -41,6 +41,18 @@ end
 
 parameterlength(c::NestedSymbolicChain) = parameterlength(c.chain)
 
+function update!(c::NestedSymbolicChain, params::Tuple, grad::Tuple, η::AbstractFloat)
+    for (layer, θ, dθ) in zip(layers(c), params, grad)
+        update!(layer, θ, dθ, η)
+    end
+end
+
+Base.:(==)(a::NestedSymbolicChain, b::NestedSymbolicChain) = layers(a) == layers(b)
+
+function Base.hash(c::NestedSymbolicChain, h::UInt)
+    return hash(layers(c), hash(:NestedSymbolicChain, h))
+end
+
 """
     nested_symbolic_pr(in_dim, ops; degree = 1, use_bias = true, out_dim = 1,
         readout_bias = false, include_constant = false, channels = nothing, mask = nothing)
@@ -101,7 +113,7 @@ function _polynomial_affine_dictionary(in_dim, ops, degree, use_bias, include_co
         channels, mask)
     P = PolynomialLayer(in_dim, degree; include_constant)
     n_P = output_dimension(P)
-    m = channels === nothing ? length(ops) : maximum(channels)
+    m = channels === nothing ? length(ops) : maximum(_check_channels(channels, length(ops)))
     A = if mask === nothing
         use_bias ? Affine(n_P, m) : Linear(n_P, m)
     else

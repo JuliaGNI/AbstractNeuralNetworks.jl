@@ -67,3 +67,17 @@ end
 function parameterlength(layer::MaskedAffine{M, N}) where {M, N}
     return length(layer.columns) + (usebias(layer) ? N : 0)
 end
+
+function update!(::MaskedAffine, θ::NamedTuple, dθ::NamedTuple, η::AbstractFloat)
+    for obj in keys(θ)
+        θ[obj] .+= η * dθ[obj]
+    end
+end
+
+function Base.:(==)(a::MaskedAffine, b::MaskedAffine)
+    return typeof(a) == typeof(b) && a.columns == b.columns && a.rows == b.rows
+end
+
+function Base.hash(l::MaskedAffine, h::UInt)
+    return hash(l.rows, hash(l.columns, hash(typeof(l), h)))
+end

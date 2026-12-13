@@ -83,5 +83,9 @@
   arithmetic. `PolynomialLayer(2, 3)([1e200, 1e-300], NamedTuple())[7]`, the monomial
   `x_1^2 x_2`, is `Inf`; its value is `1e100`. In `Float32`, `[1f20, 1f-30]` gives `Inf32`.
 - **kind:** defect
-- **found:** 2026-12-13, a limit of the plain IEEE product of the positive-exponent factors,
-  which the spec of the symbolic layers decides under "Non-finite inputs"
+- **found:** 2026-12-13, a limit of the form that the requirement "PolynomialLayer lists the
+  monomials in graded lexicographic order" decides: each monomial is the IEEE product of its
+  positive-exponent factors in input order. No fixed product order, which evaluates on
+  `Symbolics.Num` without a branch, avoids it: each order of `x_1 x_2 x_3` overflows on its first
+  pair when that pair holds `1e200` twice and the third factor is `1e-300`, where the monomial is
+  `1e100`

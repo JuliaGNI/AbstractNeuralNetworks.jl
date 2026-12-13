@@ -114,6 +114,42 @@ layer_types(c) = map(typeof, AbstractNeuralNetworks.layers(c))
         (sin, cos); mask = trues(2, 3))
 end
 
+@testset "nested_symbolic_pr and nested_symbolic_prp: refused channels" begin
+    for channels in ((1.5, 2), (0, 1), (2.0, 1.0))
+        @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1" nested_symbolic_pr(
+            1, (sin, cos); channels)
+        @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1" nested_symbolic_prp(
+            1, (sin, cos); channels)
+    end
+    @test_throws r"^ArgumentError: DictionaryLayer needs one channel per op" nested_symbolic_pr(
+        1, (sin, cos); channels = (1,))
+end
+
+@testset "NestedSymbolicChain: update! and equality" begin
+    c = NestedSymbolicChain(PolynomialLayer(1, 2), MaskedAffine(Bool[1 0; 1 1]),
+        DictionaryLayer(2, (exp, sin)), Affine(2, 1))
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
+    θ = deepcopy(ps)
+    dθ = deepcopy(ps)
+    AbstractNeuralNetworks.update!(c, θ, dθ, 0.5)
+    θ0, _ = flatten(ps)
+    θ1, _ = flatten(θ)
+    @test θ1 == θ0 .+ 0.5 .* θ0
+    @test θ.L2.w == ps.L2.w .+ 0.5 .* ps.L2.w
+    @test θ.L4.b == ps.L4.b .+ 0.5 .* ps.L4.b
+
+    @test canonical_chain() == canonical_chain()
+    @test hash(canonical_chain()) == hash(canonical_chain())
+    @test pr_raw_chain() == pr_raw_chain()
+    @test hash(pr_raw_chain()) == hash(pr_raw_chain())
+    @test wide_chain() == wide_chain()
+    @test hash(wide_chain()) == hash(wide_chain())
+    @test pr_raw_chain() != nested_symbolic_pr(1, (exp, sin))
+    @test pr_raw_chain() != nested_symbolic_pr(1, (exp, sin); include_constant = true,
+        degree = 2)
+    @test canonical_chain() != NestedSymbolicChain(canonical_layers()[1:3]...)
+end
+
 function linear_block(c, ps)
     last_ps = ps[Symbol(:L, length(AbstractNeuralNetworks.layers(c)))]
     return reduce(vcat, (vec(last_ps[k]) for k in keys(last_ps)); init = Float64[])

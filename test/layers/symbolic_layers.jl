@@ -64,6 +64,29 @@ end
     @test l([Inf, 0.5], NP) == [Inf, 0.5, Inf, Inf, 0.25]
 end
 
+# The exponent vectors of `PolynomialLayer`, by brute force: every vector of `0:degree` entries
+# with the right total degree, sorted by total degree and then by decreasing lexicographic order.
+function reference_exponents(m, degree, include_constant)
+    lowest = include_constant ? 0 : 1
+    es = [e
+          for e in Iterators.product(ntuple(_ -> 0:degree, m)...)
+          if lowest ≤ sum(e) ≤ degree]
+    return sort!(es; by = e -> (sum(e), map(-, e)))
+end
+
+function construction_bytes(m, degree)
+    (PolynomialLayer(m, degree); @allocated PolynomialLayer(m, degree))
+end
+
+@testset "PolynomialLayer: exponents built degree by degree" begin
+    for m in 1:4, degree in 1:3, include_constant in (false, true)
+        l = PolynomialLayer(m, degree; include_constant)
+        @test l.exponents == reference_exponents(m, degree, include_constant)
+    end
+    @test output_dimension(PolynomialLayer(30, 2)) == 495
+    @test construction_bytes(12, 2) < 10^6
+end
+
 @testset "ProductLayer: default and explicit pairs" begin
     x = [0.3, -0.7, 1.1, 0.4]
     l3 = ProductLayer(3)
@@ -90,6 +113,11 @@ end
         pairs = [(1, 3)])
     @test_throws r"^ArgumentError: ProductLayer needs every index" ProductLayer(2;
         pairs = [(0, 1)])
+    for pairs in ([(1, 2.5)], [(1.5, 2)], [(1, 0)])
+        @test_throws r"^ArgumentError: ProductLayer needs every index" ProductLayer(3; pairs)
+    end
+    @test ProductLayer(Int32(3)) isa ProductLayer{3, 6}
+    @test ProductLayer(Int32(3)) isa AbstractNeuralNetworks.AbstractExplicitLayer{3, 6}
     @test_throws r"^ArgumentError: ProductLayer needs m ≥ 1" ProductLayer(0)
     @test_throws r"^DimensionMismatch: ProductLayer expects an input of length 3" l3(x, NP)
 
@@ -121,8 +149,13 @@ end
         (sin, cos))
     @test_throws r"^ArgumentError: DictionaryLayer needs every channel in 1:2" DictionaryLayer(
         2, (sin,); channels = (3,))
-    @test_throws r"^ArgumentError: DictionaryLayer needs every channel in 1:2" DictionaryLayer(
+    @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1" DictionaryLayer(
         2, (sin,); channels = (0,))
+    for (ops, channels) in (((sin,), (1.5,)), ((sin, cos), (1.5, 2)), ((sin,), (2.0,)))
+        @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1" DictionaryLayer(
+            2, ops; channels)
+    end
+    @test DictionaryLayer(Int32(2), (sin, cos)) isa DictionaryLayer{2, 2}
     @test_throws r"^ArgumentError: DictionaryLayer needs one channel per op" DictionaryLayer(
         2, (sin, cos); channels = (1,))
     @test_throws r"^ArgumentError: DictionaryLayer needs at least one op" DictionaryLayer(
@@ -167,6 +200,8 @@ end
     @test keys(p32) == (:w, :b)
     @test p32.w isa Vector{Float32} && length(p32.w) == 4
     @test p32.b isa Vector{Float32} && length(p32.b) == 2
+    @test !all(iszero, p32.w)
+    @test !all(iszero, p32.b)
 
     @test_throws r"^ArgumentError: MaskedAffine needs a nonempty mask" MaskedAffine(falses(
         0, 0))
@@ -174,6 +209,51 @@ end
         2, 0))
     @test_throws r"^DimensionMismatch: MaskedAffine expects an input of length 3" l(
         [0.3, 0.4], ps)
+    @test_throws r"^DimensionMismatch: MaskedAffine expects an input of length 3" l(
+        [0.3, 0.4, 0.5, 0.6], ps)
+end
+
+@testset "update! of the new layers" begin
+    for use_bias in (true, false)
+        l = MaskedAffine(Bool[1 0 1; 0 1 1]; use_bias)
+        ps = initialparameters(Xoshiro(0), GlorotUniform(), l, CPU(), Float64)
+        θ = map(copy, ps)
+        dθ = map(v -> fill(2.0, length(v)), ps)
+        AbstractNeuralNetworks.update!(l, θ, dθ, 0.5)
+        @test keys(θ) == keys(ps)
+        for k in keys(ps)
+            @test θ[k] == ps[k] .+ 1.0
+        end
+    end
+    for l in (PolynomialLayer(2, 2), ProductLayer(3), DictionaryLayer(2, (sin, cos)))
+        @test AbstractNeuralNetworks.update!(l, NP, NP, 0.5) === nothing
+    end
+end
+
+@testset "Equality and hash of the new layers" begin
+    mask = Bool[1 0 1; 0 1 1]
+    cases = [
+        (PolynomialLayer(2, 2), PolynomialLayer(Int32(2), 2),
+            [PolynomialLayer(2, 3), PolynomialLayer(2, 2; include_constant = true),
+                PolynomialLayer(3, 2)]),
+        (ProductLayer(3), ProductLayer(3; pairs = [(1, 2), (1, 3), (2, 3)]),
+            [ProductLayer(4; pairs = [(1, 2), (1, 3), (2, 3)]),
+                ProductLayer(3; pairs = [(1, 2)])]),
+        (MaskedAffine(mask), MaskedAffine(copy(mask)),
+            [MaskedAffine(mask; use_bias = false), MaskedAffine(Bool[1 0 1 0; 0 1 1 0]),
+                MaskedAffine(Bool[1 1 0; 0 1 1])]),
+        # Same type and same input column per weight; only the output rows differ.
+        (MaskedAffine(Bool[1 0; 0 1]), MaskedAffine(Bool[1 0; 0 1]),
+            [MaskedAffine(Bool[0 1; 1 0])])
+    ]
+    for (a, b, others) in cases
+        @test a == b
+        @test isequal(a, b)
+        @test hash(a) == hash(b)
+        for c in others
+            @test a != c
+        end
+    end
 end
 
 # Each layer with the parameters it takes, and an input of its length.
