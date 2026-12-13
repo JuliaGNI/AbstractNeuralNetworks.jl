@@ -1,6 +1,6 @@
 using AbstractNeuralNetworks
 using ForwardDiff
-using LinearAlgebra: svdvals
+using LinearAlgebra: norm, svdvals
 using NeuralNetworkParameters: NetworkParameters, FlatParameters, parameterlayout, flatten,
                                unflatten
 using Random
@@ -39,7 +39,8 @@ end
 
 @testset "NestedSymbolicChain: construction, parameters and evaluation" begin
     c = canonical_chain()
-    @test c isa AbstractNeuralNetworks.Model
+    @test c isa Chain
+    @test c == Chain(canonical_layers()...)
     ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
     pc = initialparameters(Xoshiro(0), GlorotUniform(), Chain(canonical_layers()...),
         CPU(), Float64)
@@ -49,6 +50,14 @@ end
     @test c([0.4], ps) == Chain(canonical_layers()...)([0.4], pc)
     @test parameterlength(c) == 5
     @test NeuralNetwork(c, CPU(), Float64) isa NeuralNetwork
+
+    # The loss reaches the chain through its `Chain` method.
+    x, y = [0.4], [1.3]
+    loss = norm(c(x, ps) - y) / norm(y)
+    @test FeedForwardLoss()(c, ps, x, y) ≈ loss rtol=8 * eps(Float64)
+    for f in (pr_raw_chain(), wide_chain())
+        @test f isa Chain
+    end
 
     @test_throws r"^ArgumentError: NestedSymbolicChain needs at least one layer" NestedSymbolicChain()
     @test_throws r"^DimensionMismatch: NestedSymbolicChain: layer 1 has 2 outputs" NestedSymbolicChain(
@@ -125,7 +134,7 @@ end
         1, (sin, cos); channels = (1,))
 end
 
-@testset "NestedSymbolicChain: update! and equality" begin
+@testset "A nested symbolic chain: update! and equality" begin
     c = NestedSymbolicChain(PolynomialLayer(1, 2), MaskedAffine(Bool[1 0; 1 1]),
         DictionaryLayer(2, (exp, sin)), Affine(2, 1))
     ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
@@ -139,11 +148,8 @@ end
     @test θ.L4.b == ps.L4.b .+ 0.5 .* ps.L4.b
 
     @test canonical_chain() == canonical_chain()
-    @test hash(canonical_chain()) == hash(canonical_chain())
     @test pr_raw_chain() == pr_raw_chain()
-    @test hash(pr_raw_chain()) == hash(pr_raw_chain())
     @test wide_chain() == wide_chain()
-    @test hash(wide_chain()) == hash(wide_chain())
     @test pr_raw_chain() != nested_symbolic_pr(1, (exp, sin))
     @test pr_raw_chain() != nested_symbolic_pr(1, (exp, sin); include_constant = true,
         degree = 2)

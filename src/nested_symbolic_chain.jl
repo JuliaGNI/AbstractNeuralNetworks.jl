@@ -1,63 +1,32 @@
 """
     NestedSymbolicChain(layers...)
 
-A model that applies its layers in order, as a [`Chain`](@ref) does, to build a nested symbolic
-expression, such as a polynomial, an affine map, a dictionary of elementary functions and a linear
-readout. Its parameters and its call are those of `Chain(layers...)`:
-[`initialparameters`](@ref) returns a `NetworkParameters` keyed `L1, …, Ln`, `chain(x, ps)` applies
-the layers in order, and `parameterlength` is the sum over the layers. [`parameter_partition`](@ref)
-splits its flat parameters into the block of a linear readout and the rest.
+Return `Chain(layers...)`, a [`Chain`](@ref) that builds a nested symbolic expression, such as a
+polynomial, an affine map, a dictionary of elementary functions and a linear readout, after
+checking that the layers fit together. [`parameter_partition`](@ref) splits the flat parameters of
+such a chain into the block of a linear readout and the rest.
 
-The constructor throws an `ArgumentError` for no layer, and a `DimensionMismatch` when the
-`output_dimension` of a layer differs from the `input_dimension` of the next.
+It throws an `ArgumentError` for no layer, and a `DimensionMismatch` when the `output_dimension` of
+a layer differs from the `input_dimension` of the next.
 
 See [`nested_symbolic_pr`](@ref) and [`nested_symbolic_prp`](@ref) for two common forms.
 """
-struct NestedSymbolicChain{LT <: Tuple} <: Model
-    chain::Chain{LT}
-
-    function NestedSymbolicChain(layers::AbstractLayer...)
-        isempty(layers) &&
-            throw(ArgumentError("NestedSymbolicChain needs at least one layer"))
-        for k in 1:(length(layers) - 1)
-            n, m = output_dimension(layers[k]), input_dimension(layers[k + 1])
-            n == m ||
-                throw(DimensionMismatch("NestedSymbolicChain: layer $k has $n outputs, " *
-                                        "layer $(k + 1) has $m inputs"))
-        end
-        chain = Chain(layers...)
-        return new{typeof(layers)}(chain)
+function NestedSymbolicChain(layers::AbstractLayer...)
+    isempty(layers) && throw(ArgumentError("NestedSymbolicChain needs at least one layer"))
+    for k in 1:(length(layers) - 1)
+        n, m = output_dimension(layers[k]), input_dimension(layers[k + 1])
+        n == m ||
+            throw(DimensionMismatch("NestedSymbolicChain: layer $k has $n outputs, " *
+                                    "layer $(k + 1) has $m inputs"))
     end
-end
-
-@inline layers(c::NestedSymbolicChain) = layers(c.chain)
-
-(c::NestedSymbolicChain)(x, ps) = c.chain(x, ps)
-
-function initialparameters(rng::AbstractRNG, init::Initializer, c::NestedSymbolicChain,
-        backend::NeuralNetworkBackend, ::Type{T}; kwargs...) where {T}
-    return initialparameters(rng, init, c.chain, backend, T; kwargs...)
-end
-
-parameterlength(c::NestedSymbolicChain) = parameterlength(c.chain)
-
-function update!(c::NestedSymbolicChain, params::Tuple, grad::Tuple, η::AbstractFloat)
-    for (layer, θ, dθ) in zip(layers(c), params, grad)
-        update!(layer, θ, dθ, η)
-    end
-end
-
-Base.:(==)(a::NestedSymbolicChain, b::NestedSymbolicChain) = layers(a) == layers(b)
-
-function Base.hash(c::NestedSymbolicChain, h::UInt)
-    return hash(layers(c), hash(:NestedSymbolicChain, h))
+    return Chain(layers...)
 end
 
 """
     nested_symbolic_pr(in_dim, ops; degree = 1, use_bias = true, out_dim = 1,
         readout_bias = false, include_constant = false, channels = nothing, mask = nothing)
 
-A [`NestedSymbolicChain`](@ref) of four layers:
+A `Chain` of four layers, built through [`NestedSymbolicChain`](@ref):
 
 1. `PolynomialLayer(in_dim, degree; include_constant)`, with `n_P` outputs;
 2. an affine map from `n_P` to `m` inputs of the dictionary, where `m = length(ops)` without
@@ -84,7 +53,7 @@ end
         use_bias = true, out_dim = 1, readout_bias = false, include_constant = false,
         channels = nothing, mask = nothing, product_pairs = nothing)
 
-A [`NestedSymbolicChain`](@ref) of five layers: the first three layers of
+A `Chain` of five layers, built through [`NestedSymbolicChain`](@ref): the first three layers of
 [`nested_symbolic_pr`](@ref) with `degree = deg1`, then
 
 4. `ProductLayer(length(ops); pairs = product_pairs)` when `use_product_only`, the default pairs
@@ -130,7 +99,7 @@ _is_linear_readout(::AbstractLayer) = false
 _is_linear_readout(::Union{Linear, Affine, MaskedAffine}) = true
 
 """
-    parameter_partition(chain::NestedSymbolicChain, ps::NetworkParameters)
+    parameter_partition(chain::Chain, ps::NetworkParameters)
 
 Split the flat parameters of `chain` into the block that the output depends on linearly and the
 rest. It returns `(; nonlinear, linear)`, two `UnitRange{Int}` of indices into `flatten(ps)` and
@@ -154,7 +123,7 @@ julia> parameter_partition(c, ps)
 (nonlinear = 1:2, linear = 3:4)
 ```
 """
-function parameter_partition(chain::NestedSymbolicChain, ps::NetworkParameters)
+function parameter_partition(chain::Chain, ps::NetworkParameters)
     layout = parameterlayout(ps)
     n = length(layout)
     n == parameterlength(chain) || throw(ArgumentError(
