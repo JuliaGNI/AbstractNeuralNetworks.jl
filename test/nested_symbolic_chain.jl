@@ -1,0 +1,216 @@
+using AbstractNeuralNetworks
+using ForwardDiff
+using LinearAlgebra: svdvals
+using NeuralNetworkParameters: NetworkParameters, FlatParameters, parameterlayout, flatten,
+                               unflatten
+using Random
+using Symbolics
+using Test
+
+close_to(y, z; k = 4) = all(abs.(y .- z) .<= k * eps(Float64) .* max.(abs.(z), 1))
+
+function canonical_layers()
+    (PolynomialLayer(1, 1), Linear(1, 2),
+        DictionaryLayer(2, (exp, sin, cos); channels = (1, 2, 2)), Linear(3, 1))
+end
+
+canonical_chain() = NestedSymbolicChain(canonical_layers()...)
+
+function wide_chain()
+    nested_symbolic_prp(2, (sin, cos, exp); out_dim = 2,
+        product_pairs = [(1, 2), (2, 3)])
+end
+
+pr_raw_chain() = nested_symbolic_pr(1, (exp, sin); include_constant = true)
+
+function prp_raw_chain()
+    nested_symbolic_prp(1, (sin, cos); use_product_only = false,
+        use_bias = false, include_constant = true, channels = (1, 1))
+end
+
+@testset "Docstrings of the new exports" begin
+    for name in (:PolynomialLayer, :DictionaryLayer, :ProductLayer, :MaskedAffine,
+        :NestedSymbolicChain, :nested_symbolic_pr, :nested_symbolic_prp,
+        :parameter_partition)
+        @test name in names(AbstractNeuralNetworks)
+        @test Base.Docs.hasdoc(AbstractNeuralNetworks, name)
+    end
+end
+
+@testset "NestedSymbolicChain: construction, parameters and evaluation" begin
+    c = canonical_chain()
+    @test c isa AbstractNeuralNetworks.Model
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
+    pc = initialparameters(Xoshiro(0), GlorotUniform(), Chain(canonical_layers()...),
+        CPU(), Float64)
+    @test ps isa NetworkParameters
+    @test keys(ps) == (:L1, :L2, :L3, :L4)
+    @test ps == pc
+    @test c([0.4], ps) == Chain(canonical_layers()...)([0.4], pc)
+    @test parameterlength(c) == 5
+    @test NeuralNetwork(c, CPU(), Float64) isa NeuralNetwork
+
+    @test_throws r"^ArgumentError: NestedSymbolicChain needs at least one layer" NestedSymbolicChain()
+    @test_throws r"^DimensionMismatch: NestedSymbolicChain: layer 1 has 2 outputs" NestedSymbolicChain(
+        PolynomialLayer(1, 2), Linear(1, 3))
+end
+
+layer_types(c) = map(typeof, AbstractNeuralNetworks.layers(c))
+
+@testset "nested_symbolic_pr and nested_symbolic_prp: layer types and counts" begin
+    c1 = pr_raw_chain()
+    @test parameterlength(c1) == 8
+    t1 = layer_types(c1)
+    @test length(t1) == 4
+    @test t1[1] <: PolynomialLayer && t1[2] <: Affine && t1[3] <: DictionaryLayer &&
+          t1[4] <: Linear
+    @test output_dimension(AbstractNeuralNetworks.layers(c1)[1]) == 2
+
+    c2 = nested_symbolic_pr(1, (exp, sin); readout_bias = true)
+    @test parameterlength(c2) == 7
+    @test layer_types(c2)[end] <: Affine
+
+    c3 = prp_raw_chain()
+    @test parameterlength(c3) == 8
+    l3 = AbstractNeuralNetworks.layers(c3)
+    @test length(l3) == 5
+    @test l3[2] isa Linear
+    @test l3[4] isa PolynomialLayer && output_dimension(l3[4]) == 6
+    @test input_dimension(l3[3]) == 1
+
+    c4 = wide_chain()
+    @test parameterlength(c4) == 19
+    l4 = AbstractNeuralNetworks.layers(c4)
+    @test l4[4] isa ProductLayer && output_dimension(l4[4]) == 5
+    @test l4[5] isa Linear && input_dimension(l4[5]) == 5 && output_dimension(l4[5]) == 2
+
+    c5 = nested_symbolic_pr(2, (sin, cos); mask = Bool[1 0; 1 1])
+    @test parameterlength(c5) == 7
+    @test AbstractNeuralNetworks.layers(c5)[2] isa MaskedAffine
+
+    c6 = nested_symbolic_prp(1, (sin, cos))
+    @test AbstractNeuralNetworks.layers(c6)[4] isa ProductLayer
+    @test output_dimension(AbstractNeuralNetworks.layers(c6)[4]) == 3
+    @test parameterlength(c6) == 4 + 3
+
+    c7 = nested_symbolic_pr(1, (exp, sin, cos); degree = 2, out_dim = 2, use_bias = false)
+    l7 = AbstractNeuralNetworks.layers(c7)
+    @test output_dimension(l7[1]) == 2
+    @test l7[2] isa Linear && output_dimension(l7[2]) == 3
+    @test output_dimension(l7[end]) == 2
+
+    c8 = nested_symbolic_prp(1, (sin, cos); use_product_only = false, deg1 = 2, deg2 = 3)
+    l8 = AbstractNeuralNetworks.layers(c8)
+    @test output_dimension(l8[1]) == 2
+    @test output_dimension(l8[4]) == 9
+
+    c9 = nested_symbolic_prp(1, (sin, cos); readout_bias = true)
+    @test layer_types(c9)[end] <: Affine
+    @test parameterlength(c9) == 4 + 4
+
+    @test_throws r"^DimensionMismatch: the mask has size \(3, 2\)" nested_symbolic_pr(2,
+        (sin, cos); mask = trues(3, 2))
+    @test_throws r"^DimensionMismatch: the mask has size \(2, 3\)" nested_symbolic_prp(2,
+        (sin, cos); mask = trues(2, 3))
+end
+
+function linear_block(c, ps)
+    last_ps = ps[Symbol(:L, length(AbstractNeuralNetworks.layers(c)))]
+    return reduce(vcat, (vec(last_ps[k]) for k in keys(last_ps)); init = Float64[])
+end
+
+@testset "parameter_partition" begin
+    c1 = canonical_chain()
+    p1 = initialparameters(Xoshiro(0), GlorotUniform(), c1, CPU(), Float64)
+    r1 = parameter_partition(c1, p1)
+    @test r1.nonlinear == 1:2
+    @test r1.linear == 3:5
+    @test r1.nonlinear isa UnitRange{Int} && r1.linear isa UnitRange{Int}
+    @test FlatParameters(p1)[r1.linear] == linear_block(c1, p1)
+    @test first(flatten(p1))[r1.linear] == linear_block(c1, p1)
+
+    c2 = wide_chain()
+    p2 = initialparameters(Xoshiro(0), GlorotUniform(), c2, CPU(), Float64)
+    r2 = parameter_partition(c2, p2)
+    @test r2.nonlinear == 1:9
+    @test r2.linear == 10:19
+    @test FlatParameters(p2)[r2.linear] == linear_block(c2, p2)
+
+    c3 = NestedSymbolicChain(PolynomialLayer(1, 1), Affine(1, 2), Dense(2, 1, tanh))
+    p3 = initialparameters(Xoshiro(0), GlorotUniform(), c3, CPU(), Float64)
+    r3 = parameter_partition(c3, p3)
+    @test r3.nonlinear == 1:7
+    @test r3.linear == 8:7
+    @test isempty(FlatParameters(p3)[r3.linear])
+
+    c4 = nested_symbolic_pr(1, (exp, sin); readout_bias = true)
+    p4 = initialparameters(Xoshiro(0), GlorotUniform(), c4, CPU(), Float64)
+    r4 = parameter_partition(c4, p4)
+    @test r4.nonlinear == 1:4
+    @test r4.linear == 5:7
+    @test FlatParameters(p4)[r4.linear] == linear_block(c4, p4)
+
+    @test_throws r"^ArgumentError: parameter_partition: the parameters have 19 entries" parameter_partition(
+        c1, p2)
+end
+
+# The nullity of the Jacobian of the stacked outputs on 12 points with respect to the flat
+# parameters: the number of singular values at most 1e-11 times the largest.
+function gauge_nullity(c, θ)
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
+    _, layout = flatten(ps)
+    @assert length(θ) == length(first(flatten(ps)))
+    pts = range(0.05, 0.95; length = 12)
+    J = ForwardDiff.jacobian(t -> reduce(vcat, [c([x], unflatten(layout, t)) for x in pts]), θ)
+    s = svdvals(J)
+    return length(θ) - count(>(1e-11 * s[1]), s)
+end
+
+@testset "Gauge nullity of raw and canonical chains" begin
+    @test gauge_nullity(pr_raw_chain(), [0.3, 0.2, 0.8, 1.3, 0.4, 0.5, 0.7, 0.9]) >= 2
+    @test gauge_nullity(prp_raw_chain(), [0.1, 1.4, 0.5, 0.3, -0.2, 0.8, 0.4, 0.6]) >= 1
+    @test gauge_nullity(canonical_chain(), [0.8, 1.3, 0.7, 0.9, -0.4]) == 0
+end
+
+# The chains of the partition scenario and of the gauge audit, with an input of their length.
+function chain_cases()
+    [
+        ("canonical", canonical_chain(), [[0.2], [0.6]]),
+        ("PR", pr_raw_chain(), [[0.2], [0.6]]),
+        ("PRP", prp_raw_chain(), [[0.2], [0.6]]),
+        ("wide PRP", wide_chain(), [[0.2, -0.3], [0.6, 0.4]])
+    ]
+end
+
+@testset "Symbolic evaluation of the $name chain" for (name, c, xs) in chain_cases()
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
+    θ, layout = flatten(ps)
+    n = length(θ)
+    m = length(first(xs))
+    @variables z[1:m] w[1:n]
+    zv = collect(z)
+    wv = collect(w)
+    ysym = c(zv, unflatten(layout, wv))
+    @test ysym isa Vector{Num}
+    f = build_function(ysym, zv..., wv...; expression = Val(false))[1]
+    for x in xs
+        @test close_to(f(x..., θ...), c(x, ps); k = 16)
+    end
+end
+
+@testset "Float32 evaluation of the $name chain" for (name, c, xs) in chain_cases()
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float32)
+    x = Float32.(first(xs))
+    @test c(x, ps) isa Vector{Float32}
+    θ, layout = flatten(ps)
+    @test θ isa Vector{Float32}
+    J = ForwardDiff.jacobian(t -> c(x, unflatten(layout, t)), θ)
+    @test J isa Matrix{Float32}
+    @test size(J) == (output_dimension(AbstractNeuralNetworks.layers(c)[end]), length(θ))
+end
+
+@testset "A Vector{Real} input" begin
+    c = pr_raw_chain()
+    ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
+    @test close_to(c(Real[0.3], ps), c([0.3], ps))
+end
