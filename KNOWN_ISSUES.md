@@ -89,3 +89,15 @@
   `Symbolics.Num` without a branch, avoids it: each order of `x_1 x_2 x_3` overflows on its first
   pair when that pair holds `1e200` twice and the third factor is `1e-300`, where the monomial is
   `1e100`
+
+### K10 · `DictionaryLayer` and `ProductLayer` accept a `Bool` as an index and read `true` as index 1.
+
+- **location:** `src/layers/dictionary.jl` `function _check_channels(`
+- **evidence:** `Bool <: Integer`, so `_check_channels` (`c isa Integer && c ≥ 1`) and
+  `src/layers/product.jl` `_is_index(i, m) =` (`i isa Integer && 1 ≤ i ≤ m`) pass it.
+  `DictionaryLayer(2, (sin, cos); channels = (true, 2))([0.3, -0.7], NamedTuple())` gives
+  `[sin(0.3), cos(-0.7)]`, and `ProductLayer(2; pairs = [(true, 2)])([0.3, -0.7], NamedTuple())`
+  gives `[0.3, -0.7, -0.21]`; neither throws `ArgumentError`.
+- **kind:** found late
+- **found:** 2026-12-13, a limit of the index check that the decision on the ANN2 fix round
+  prescribes: an index is valid when `c isa Integer && c ≥ 1` (and `c ≤ m`)
