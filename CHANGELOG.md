@@ -6,9 +6,10 @@
 
 - **`input_dimension` and `output_dimension` take a `Chain`.** They return the input dimension
   of the chain's first layer and the output dimension of its last layer. `SymbolicNeuralNetworks`
-  0.10 defines the same two methods itself, so it fails to precompile against this release; a
-  `SymbolicNeuralNetworks` release that drops its copies follows. That is why this needs a
-  breaking release.
+  0.10 defines the same two methods itself, and Julia refuses to precompile a package that
+  overwrites a method of another module. That is why this release is breaking: the `[compat]`
+  bound `AbstractNeuralNetworks = "0.10"` of `SymbolicNeuralNetworks` 0.10 keeps it off this
+  release, and a `SymbolicNeuralNetworks` release must drop its two copies before it can use it.
 
 ## [0.10.1] — 2026-12-13
 
