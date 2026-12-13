@@ -75,3 +75,13 @@
   `2.4e-7`; the eight defaults run over an `MtlArray{Float16}` and equal the CPU result.
 - **kind:** defect
 - **found:** #68
+
+### K9 · `PolynomialLayer` overflows to `Inf` on a finite monomial whose partial product leaves the floating range.
+
+- **location:** `src/layers/polynomial.jl` `function _monomial(`
+- **evidence:** the monomial is the product of its factors from `x_1` on, in plain IEEE
+  arithmetic. `PolynomialLayer(2, 3)([1e200, 1e-300], NamedTuple())[7]`, the monomial
+  `x_1^2 x_2`, is `Inf`; its value is `1e100`. In `Float32`, `[1f20, 1f-30]` gives `Inf32`.
+- **kind:** defect
+- **found:** 2026-12-13, a limit of the plain IEEE product of the positive-exponent factors,
+  which the spec of the symbolic layers decides under "Non-finite inputs"
