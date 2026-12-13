@@ -75,3 +75,29 @@
   `2.4e-7`; the eight defaults run over an `MtlArray{Float16}` and equal the CPU result.
 - **kind:** defect
 - **found:** #68
+
+### K9 · `PolynomialLayer` overflows to `Inf` on a finite monomial whose partial product leaves the floating range.
+
+- **location:** `src/layers/polynomial.jl` `function _monomial(`
+- **evidence:** the monomial is the product of its factors from `x_1` on, in plain IEEE
+  arithmetic. `PolynomialLayer(2, 3)([1e200, 1e-300], NamedTuple())[7]`, the monomial
+  `x_1^2 x_2`, is `Inf`; its value is `1e100`. In `Float32`, `[1f20, 1f-30]` gives `Inf32`.
+- **kind:** defect
+- **found:** 2026-12-13, a limit of the form that the requirement "PolynomialLayer lists the
+  monomials in graded lexicographic order" decides: each monomial is the IEEE product of its
+  positive-exponent factors in input order. No fixed product order, which evaluates on
+  `Symbolics.Num` without a branch, avoids it: each order of `x_1 x_2 x_3` overflows on its first
+  pair when that pair holds `1e200` twice and the third factor is `1e-300`, where the monomial is
+  `1e100`
+
+### K10 · `DictionaryLayer` and `ProductLayer` accept a `Bool` as an index and read `true` as index 1.
+
+- **location:** `src/layers/dictionary.jl` `function _check_channels(`
+- **evidence:** `Bool <: Integer`, so `_check_channels` (`c isa Integer && c ≥ 1`) and
+  `src/layers/product.jl` `_is_index(i, m) =` (`i isa Integer && 1 ≤ i ≤ m`) pass it.
+  `DictionaryLayer(2, (sin, cos); channels = (true, 2))([0.3, -0.7], NamedTuple())` gives
+  `[sin(0.3), cos(-0.7)]`, and `ProductLayer(2; pairs = [(true, 2)])([0.3, -0.7], NamedTuple())`
+  gives `[0.3, -0.7, -0.21]`; neither throws `ArgumentError`.
+- **kind:** found late
+- **found:** 2026-12-13, a limit of the decided index check: an index is valid when
+  `c isa Integer && c ≥ 1` (and `c ≤ m`)

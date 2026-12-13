@@ -11,6 +11,29 @@
   bound `AbstractNeuralNetworks = "0.10"` of `SymbolicNeuralNetworks` 0.10 keeps it off this
   release, and a `SymbolicNeuralNetworks` release must drop its two copies before it can use it.
 
+### New Features
+
+- **Composable symbolic layers `PolynomialLayer`, `ProductLayer`, `DictionaryLayer` and
+  `MaskedAffine`, the function `NestedSymbolicChain` with the constructors `nested_symbolic_pr`
+  and `nested_symbolic_prp`, and the split `parameter_partition`.** The layers build nested
+  symbolic expressions — polynomials, affine maps, a dictionary of elementary functions, pairwise
+  products — on one input vector. `PolynomialLayer(m, degree; include_constant = false)` lists the
+  monomials of total degree `1` to `degree` by degree, with `x_1` before `x_2`;
+  `ProductLayer(m; pairs)` appends the products of the given pairs, by default all `i < j`;
+  `DictionaryLayer(m, ops; channels)` applies `ops[k]` to `x[channels[k]]` and lets the op results
+  decide the element type; `MaskedAffine(mask; use_bias = true)` is an affine map with a free
+  weight only where `mask` is true, so a masked-out `NaN` does not reach the output. The first
+  three have no parameters. `NestedSymbolicChain(layers...)` throws an `ArgumentError` for no
+  layer and a `DimensionMismatch` when the dimensions of neighbouring layers disagree, and returns
+  `Chain(layers...)`, a plain `Chain`, so everything that takes a `Chain` takes it: the losses,
+  `NeuralNetwork`, `update!` and `==`. `nested_symbolic_pr` builds polynomial, affine, dictionary
+  and readout; `nested_symbolic_prp` adds a product or polynomial layer before the readout; both
+  return that `Chain`. `parameter_partition(chain, ps)` takes any `Chain` and returns the flat
+  index ranges of the parameters of a `Linear`, `Affine` or `MaskedAffine` last layer, the linear
+  block, and of the rest, for a variable projection that solves the linear block. Every layer, and
+  a chain of them, evaluates on `Symbolics.Num`, `ForwardDiff.Dual`, `Float32` and `Float64`; every
+  layer has an `update!` method and compares by value with `==`. The package gains no dependency.
+
 ## [0.10.1] — 2026-12-13
 
 ### New Features
