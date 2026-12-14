@@ -76,11 +76,14 @@ end
 
 function initialparameters(rng::AbstractRNG, initializer::Initializer, model::Chain,
         backend::NeuralNetworkBackend, ::Type{T}; kwargs...) where {T}
-    keys = Tuple(Symbol("L$(i)") for i in eachindex(model))
-    vals = Tuple(initialparameters(rng, initializer, layer, backend, T; kwargs...)
-    for layer in model)
-    NetworkParameters(NamedTuple{keys}(vals))
+    vals = map(layer -> initialparameters(rng, initializer, layer, backend, T; kwargs...),
+        layers(model))
+    NetworkParameters(NamedTuple{_layerkeys(model)}(vals))
 end
+
+# The keys `:L1, :L2, …` of a chain's parameters, built from the length of the layer tuple, so
+# that the type of the `NetworkParameters` follows from the type of the chain.
+@generated _layerkeys(::Chain{LT}) where {LT} = ntuple(i -> Symbol("L", i), fieldcount(LT))
 
 function update!(chain::Chain, params::Tuple, grad::Tuple, η::AbstractFloat)
     for (layer, θ, dθ) in zip(chain, params, grad)
