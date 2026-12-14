@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Bug Fixes
+
+- **`NeuralNetwork(chain, backend)`, `NeuralNetwork(chain, T)` and `initialparameters` of a
+  `Chain` infer a concrete type.** The layer keys `:L1, :L2, …` follow from the length of the
+  chain's layer tuple, and the layer parameters are mapped over that tuple, so the type of the
+  `NetworkParameters` follows from the type of the chain. Before, both were built at run time,
+  the return type was `NeuralNetwork{…, PT, B} where PT<:NetworkParameters{…}`, and a caller that
+  reads `params(nn)` dispatched at run time. The keys and the parameter values do not change. This
+  closes K4 of `KNOWN_ISSUES.md`.
+
 ## [0.11.0] — 2026-12-13
 
 ### Breaking Changes

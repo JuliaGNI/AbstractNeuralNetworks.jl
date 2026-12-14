@@ -30,6 +30,28 @@ test_different_cpu_constructors(Float64)
 @test eltype(params(NeuralNetwork(Chain(Dense(4, 5, tanh)), CPUStatic())).L1.W) == Float64
 @test eltype(params(NeuralNetwork(Chain(Dense(4, 5, tanh)), JLBackend())).L1.W) == Float32
 
+# The layer keys `:L1, :L2, …` follow from the type of the chain, so a network built from a
+# concrete chain has a concrete type, on every backend and with or without an element type.
+
+using AbstractNeuralNetworks: initialparameters, DefaultInitializer, NetworkParameters
+
+@testset "concrete chains infer concrete networks" begin
+    chains = (Chain(Dense(4, 5, tanh), Linear(5, 4)) => (:L1, :L2),
+        Chain(Dense(4, 5, tanh), Dense(5, 5, tanh), Linear(5, 4)) => (:L1, :L2, :L3),
+        nested_symbolic_pr(2, (sin, cos)) => (:L1, :L2, :L3, :L4))
+    for (chain, layerkeys) in chains, backend in (CPU(), CPUStatic(), JLBackend())
+
+        @test @inferred(NeuralNetwork(chain, backend)) isa NeuralNetwork
+        @test keys(params(NeuralNetwork(chain, backend))) == layerkeys
+        for T in (Float32, Float64)
+            @test @inferred(NeuralNetwork(chain, backend, T)) isa NeuralNetwork
+            @test @inferred(NeuralNetwork(chain, T)) isa NeuralNetwork
+            @test @inferred(initialparameters(Random.default_rng(), DefaultInitializer(),
+                chain, backend, T)) isa NetworkParameters
+        end
+    end
+end
+
 # `NeuralNetwork` stores `PT <: NetworkParameters`. A bare layer's `initialparameters` returns the
 # plain `NamedTuple` its functor takes, so it cannot be stored -- every entry point should say that
 # rather than raising a `MethodError` against the inner four-argument constructor.
