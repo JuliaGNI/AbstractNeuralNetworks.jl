@@ -39,15 +39,19 @@ using AbstractNeuralNetworks: initialparameters, DefaultInitializer, NetworkPara
     chains = (Chain(Dense(4, 5, tanh), Linear(5, 4)) => (:L1, :L2),
         Chain(Dense(4, 5, tanh), Dense(5, 5, tanh), Linear(5, 4)) => (:L1, :L2, :L3),
         nested_symbolic_pr(2, (sin, cos)) => (:L1, :L2, :L3, :L4))
-    for (chain, layerkeys) in chains, backend in (CPU(), CPUStatic(), JLBackend())
-
-        @test @inferred(NeuralNetwork(chain, backend)) isa NeuralNetwork
-        @test keys(params(NeuralNetwork(chain, backend))) == layerkeys
+    for (chain, layerkeys) in chains
         for T in (Float32, Float64)
-            @test @inferred(NeuralNetwork(chain, backend, T)) isa NeuralNetwork
             @test @inferred(NeuralNetwork(chain, T)) isa NeuralNetwork
-            @test @inferred(initialparameters(Random.default_rng(), DefaultInitializer(),
-                chain, backend, T)) isa NetworkParameters
+        end
+        for backend in (CPU(), CPUStatic(), JLBackend())
+            @test @inferred(NeuralNetwork(chain, backend)) isa NeuralNetwork
+            @test keys(params(NeuralNetwork(chain, backend))) == layerkeys
+            for T in (Float32, Float64)
+                @test @inferred(NeuralNetwork(chain, backend, T)) isa NeuralNetwork
+                @test @inferred(initialparameters(
+                    Random.default_rng(), DefaultInitializer(),
+                    chain, backend, T)) isa NetworkParameters
+            end
         end
     end
 end
