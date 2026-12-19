@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **`TanhActivation` is exported**, like its sibling activations `IdentityActivation` and
+  `SigmoidActivation`. It is the activation that `Activation(tanh)` returns, and downstream
+  packages construct it by name. Before, they had to reach into the module for a name that was
+  neither exported nor declared `public`.
+
 ### Bug Fixes
 
 - **`NeuralNetwork(chain, backend)`, `NeuralNetwork(chain, T)` and `initialparameters` of a

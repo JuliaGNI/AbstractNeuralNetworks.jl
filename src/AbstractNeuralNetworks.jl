@@ -15,7 +15,7 @@ include("utils/named_tuple_of_arrays.jl")
 
 public NamedTupleOfArrays, ArrayOrNamedTuple
 
-export Activation, GenericActivation, IdentityActivation, SigmoidActivation
+export Activation, GenericActivation, IdentityActivation, SigmoidActivation, TanhActivation
 export SiLUActivation, SwishActivation, MishActivation, SnakeActivation
 export RationalActivation, SinActivation, GaussianActivation, GaborActivation
 

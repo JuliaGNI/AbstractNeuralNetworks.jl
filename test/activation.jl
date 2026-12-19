@@ -78,6 +78,11 @@ end
     end
 end
 
+@testset "TanhActivation is exported" begin
+    @test Base.isexported(AbstractNeuralNetworks, :TanhActivation)
+    @test Activation(tanh) === TanhActivation()
+end
+
 @testset "Values against the BigFloat reference" begin
     instances = (DEFAULTS..., SwishActivation(1.5), SnakeActivation(0.5f0),
         GaborActivation(3.0, 0.4))
