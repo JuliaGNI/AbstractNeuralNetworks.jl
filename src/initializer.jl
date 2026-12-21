@@ -11,7 +11,7 @@ abstract type Initializer end
 struct ZeroInitializer <: Initializer end
 
 function (::ZeroInitializer)(_, x)
-    x .= KernelAbstractions.zero(x)
+    x .= zero(x)
 
     nothing
 end

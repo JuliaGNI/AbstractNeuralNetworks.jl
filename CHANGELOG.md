@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Dependencies and tests
+
+- **Standardised `ExplicitImports` quality tests in `test/quality/explicit_imports.jl`** for
+  `AbstractNeuralNetworks` and its `HDF5Ext` extension (`ExplicitImports` added to
+  `test/Project.toml`). Replaced `KernelAbstractions.zero(x)` in `ZeroInitializer` with
+  `Base.zero(x)` so the call goes through the owning module.
+
 ## [0.11.1] — 2026-12-19
 
 ### New Features
