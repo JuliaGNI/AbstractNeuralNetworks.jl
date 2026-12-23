@@ -4,6 +4,10 @@
 
 ### Dependencies and tests
 
+- **Test allocation checks take the minimum of five warm readings through `min_allocated`.**
+  `test/helpers/allocations.jl` defines `min_allocated([n = 5,] f, args...; kw...)`, and
+  `test/layers/symbolic_layers.jl` routes `construction_bytes` through it with a positive control
+  and unit tests for the helper. Tests only: no source file changes.
 - **Standardised `ExplicitImports` quality tests in `test/quality/explicit_imports.jl`** for
   `AbstractNeuralNetworks` and its `HDF5Ext` extension (`ExplicitImports` added to
   `test/Project.toml`). Replaced `KernelAbstractions.zero(x)` in `ZeroInitializer` with

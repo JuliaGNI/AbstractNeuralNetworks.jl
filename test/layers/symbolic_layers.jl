@@ -5,6 +5,8 @@ using Random
 using Symbolics
 using Test
 
+include("../helpers/allocations.jl")
+
 # The bound of a value that a few roundings separate from its closed form.
 close_to(y, z; k = 4) = all(abs.(y .- z) .<= k * eps(Float64) .* max.(abs.(z), 1))
 
@@ -74,9 +76,7 @@ function reference_exponents(m, degree, include_constant)
     return sort!(es; by = e -> (sum(e), map(-, e)))
 end
 
-function construction_bytes(m, degree)
-    (PolynomialLayer(m, degree); @allocated PolynomialLayer(m, degree))
-end
+construction_bytes(m, degree) = min_allocated(PolynomialLayer, m, degree)
 
 @testset "PolynomialLayer: exponents built degree by degree" begin
     for m in 1:4, degree in 1:3, include_constant in (false, true)
@@ -84,6 +84,7 @@ end
         @test l.exponents == reference_exponents(m, degree, include_constant)
     end
     @test output_dimension(PolynomialLayer(30, 2)) == 495
+    @test min_allocated(collect, 1:16) > 0
     @test construction_bytes(12, 2) < 10^6
 end
 
@@ -298,4 +299,43 @@ end
         J = ForwardDiff.jacobian(t -> layer(Float32.(x), unflatten(layout, t)), θ)
         @test J isa Matrix{Float32}
     end
+end
+
+@testset "min_allocated" begin
+    mutable struct _AllocProbe
+        calls::Int
+        spike_calls::Tuple{Vararg{Int}}
+    end
+    function (p::_AllocProbe)(sink; extra::Bool = false)
+        p.calls += 1
+        if p.calls in p.spike_calls || extra
+            sink[] += length(Vector{Float64}(undef, 16))
+        else
+            sink[] += 1
+        end
+        return nothing
+    end
+
+    sink = Ref(0)
+    @test min_allocated(collect, 1:16) > 0
+    @test min_allocated(3, collect, 1:16) > 0
+
+    rejected = _AllocProbe(0, (1,))
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1" min_allocated(
+        0, rejected, sink)
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1" min_allocated(
+        -1, rejected, sink)
+    @test rejected.calls == 0
+
+    warmup = _AllocProbe(0, (1,))
+    @test min_allocated(1, warmup, sink) == 0
+    @test warmup.calls == 2
+
+    spiked = _AllocProbe(0, (1, 2, 6))
+    @test min_allocated(spiked, sink) == 0
+    @test spiked.calls == 6
+
+    kwprobe = _AllocProbe(0, ())
+    @test min_allocated(3, kwprobe, sink; extra = true) > 0
+    @test kwprobe.calls == 4
 end
