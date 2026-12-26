@@ -230,9 +230,383 @@ end
             @test θ[k] == ps[k] .+ 1.0
         end
     end
-    for l in (PolynomialLayer(2, 2), ProductLayer(3), DictionaryLayer(2, (sin, cos)))
+    for l in (PolynomialLayer(2, 2), ProductLayer(3), DictionaryLayer(2, (sin, cos)),
+        FixedLinear([1.5 -0.5; 0.25 2.0]; b = [0.3, -0.4]),
+        ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos))))
         @test AbstractNeuralNetworks.update!(l, NP, NP, 0.5) === nothing
     end
+end
+
+@testset "FixedLinear: construction, evaluation and parameterless protocol" begin
+    W_int = [-1 2 0; 3 -4 5]
+    b_int = [7, -3]
+    l_int = FixedLinear(W_int)
+    lb_int = FixedLinear(W_int; b = b_int)
+    @test l_int isa AbstractNeuralNetworks.AbstractExplicitLayer{3, 2}
+    @test lb_int isa AbstractNeuralNetworks.AbstractExplicitLayer{3, 2}
+    @test input_dimension(l_int) == 3
+    @test output_dimension(l_int) == 2
+    @test input_dimension(lb_int) == 3
+    @test output_dimension(lb_int) == 2
+
+    # Precision preservation: Int weights with Float32/Float64/BigFloat inputs
+    for T in (Float32, Float64, BigFloat)
+        x = T[0.3, -0.7, 1.1]
+        y = l_int(x, NP)
+        yb = lb_int(x, NP)
+        @test y isa Vector{T}
+        @test yb isa Vector{T}
+        @test isapprox(y, W_int * x; rtol = 8 * eps(T))
+        @test isapprox(yb, W_int * x + b_int; rtol = 8 * eps(T))
+        @test yb != y
+
+        WT = T[1.25 -0.75 0.5; -2.5 0.4 1.6]
+        bT = T[0.35, -0.85]
+        lT = FixedLinear(WT)
+        lbT = FixedLinear(WT; b = bT)
+        yT = lT(x, NP)
+        ybT = lbT(x, NP)
+        @test yT isa Vector{T}
+        @test ybT isa Vector{T}
+        @test isapprox(yT, WT * x; rtol = 8 * eps(T))
+        @test isapprox(ybT, WT * x + bT; rtol = 8 * eps(T))
+
+        @test parameterlength(lT) == 0
+        @test parameterlength(lbT) == 0
+        @test initialparameters(Xoshiro(0), GlorotUniform(), lT, CPU(), T) === NamedTuple()
+        @test initialparameters(Xoshiro(0), GlorotUniform(), lbT, CPU(), T) === NamedTuple()
+    end
+
+    # Mixed precision promotion: Float64 weights with Float32 input promotes to Float64
+    l64 = FixedLinear([1.5 -0.5 0.25; -2.0 0.4 1.6]; b = [0.3, -0.4])
+    y_mixed = l64(Float32[0.3, -0.7, 1.1], NP)
+    @test y_mixed isa Vector{Float64}
+    @test isapprox(y_mixed,
+        [1.5 -0.5 0.25; -2.0 0.4 1.6] * Float32[0.3, -0.7, 1.1] + [0.3, -0.4];
+        rtol = 8 * eps(Float64))
+
+    # ForwardDiff Jacobian matches W in both Float32 and Float64
+    for T in (Float32, Float64)
+        WT = T[1.25 -0.75 0.5; -2.5 0.4 1.6]
+        bT = T[0.35, -0.85]
+        lbT = FixedLinear(WT; b = bT)
+        x = T[0.3, -0.7, 1.1]
+        J = ForwardDiff.jacobian(v -> lbT(v, NP), x)
+        @test J isa Matrix{T}
+        @test isapprox(J, WT; rtol = 8 * eps(T))
+
+        J_int = ForwardDiff.jacobian(v -> lb_int(v, NP), x)
+        @test J_int isa Matrix{T}
+        @test isapprox(J_int, T.(W_int); rtol = 8 * eps(T))
+    end
+
+    # Symbolic evaluation with Int weights and Float64 weights + bias
+    @variables z[1:3]
+    zv = collect(z)
+    ys_int = lb_int(zv, NP)
+    @test ys_int isa Vector{Num}
+    f_int = build_function(ys_int, zv...; expression = Val(false))[1]
+    x64 = [0.3, -0.7, 1.1]
+    @test close_to(f_int(x64...), lb_int(x64, NP); k = 16)
+
+    # Defensive copy: mutating caller arrays after construction leaves layer unchanged
+    W_mut = [1.5 -2.5; 0.75 3.25]
+    b_mut = [0.5, -1.5]
+    l_copy = FixedLinear(W_mut; b = b_mut)
+    expected = W_mut * [0.4, -0.6] + b_mut
+    W_mut .= 99.0
+    b_mut .= -99.0
+    @test close_to(l_copy([0.4, -0.6], NP), expected)
+
+    # Works with views and transposed matrices
+    A = [1.0 2.0 3.0; 4.0 5.0 6.0]
+    lv = FixedLinear(view(A, :, 1:2); b = view([0.2, -0.3, 0.4], 1:2))
+    @test close_to(lv([0.5, -0.25], NP), A[:, 1:2] * [0.5, -0.25] + [0.2, -0.3])
+    lt = FixedLinear(transpose(A))
+    @test input_dimension(lt) == 2 && output_dimension(lt) == 3
+    @test close_to(lt([0.5, -0.25], NP), transpose(A) * [0.5, -0.25])
+
+    # Type stability of evaluation and initialparameters
+    @test (@inferred l_int(Float32[0.3, -0.7, 1.1], NP)) isa Vector{Float32}
+    @test (@inferred lb_int(Float32[0.3, -0.7, 1.1], NP)) isa Vector{Float32}
+    @test (@inferred initialparameters(
+        Xoshiro(0), GlorotUniform(), l_int, CPU(), Float32)) ===
+          NamedTuple()
+end
+
+@testset "FixedLinear: validation, hostile inputs, NaN/Inf and equality" begin
+    @test_throws r"^ArgumentError: FixedLinear needs a nonempty weight matrix" FixedLinear(
+        zeros(0, 2))
+    @test_throws r"^ArgumentError: FixedLinear needs a nonempty weight matrix" FixedLinear(
+        zeros(2, 0))
+    @test_throws r"^ArgumentError: FixedLinear needs a nonempty weight matrix" FixedLinear(
+        zeros(0, 0))
+    @test_throws r"^DimensionMismatch: FixedLinear expects a bias vector of length 2, got 3" FixedLinear(
+        [1.0 2.0; 3.0 4.0]; b = [1.0, 2.0, 3.0])
+    @test_throws r"^DimensionMismatch: FixedLinear expects a bias vector of length 2, got 1" FixedLinear(
+        [1.0 2.0; 3.0 4.0]; b = [1.0])
+    @test_throws r"^ArgumentError: FixedLinear needs positive integer dimensions" FixedLinear{
+        0, 2, Matrix{Float64}, Nothing}(ones(2, 2), nothing)
+    @test_throws r"^DimensionMismatch: FixedLinear weight matrix has size \(2, 3\), expected \(2, 2\)" FixedLinear{
+        2, 2, Matrix{Float64}, Nothing}(zeros(2, 3), nothing)
+
+    l = FixedLinear([1.5 -0.5; 0.25 2.0]; b = [0.3, -0.4])
+    @test_throws r"^DimensionMismatch: FixedLinear expects an input of length 2, got 1" l(
+        [0.3], NP)
+    @test_throws r"^DimensionMismatch: FixedLinear expects an input of length 2, got 3" l(
+        [0.3, 0.4, 0.5], NP)
+
+    # Hostile inputs across precisions and scales
+    for T in (Float32, Float64)
+        W = T[1.5 -0.5; 0.25 2.0]
+        b = T[0.3, -0.4]
+        lb = FixedLinear(W; b = b)
+        for v in (zero(T), -zero(T), nextfloat(zero(T)), floatmin(T), eps(T), one(T),
+            floatmax(T) / 2, floatmax(T))
+            x = T[v, one(T)]
+            y = lb(x, NP)
+            @test y isa Vector{T}
+            @test isequal(y, W * x + b)
+        end
+        for k in -8:4:8
+            s = T(10.0)^k
+            x = s .* T[0.3, -0.7]
+            y = lb(x, NP)
+            @test y isa Vector{T}
+            @test isapprox(y, W * x + b; rtol = 8 * eps(T))
+        end
+    end
+
+    # Deterministic NaN / Inf propagation including a zero column of W (standard W * x IEEE rules)
+    W_zero_col = [1.5 0.0; -2.0 0.0]
+    l_zc = FixedLinear(W_zero_col)
+    y_nan = l_zc([0.5, NaN], NP)
+    @test all(isnan, y_nan)
+    y_inf = l_zc([0.5, Inf], NP)
+    @test all(isnan, y_inf)
+    y_neg_inf = l_zc([-Inf, 0.5], NP)
+    @test y_neg_inf == [-Inf, Inf]
+    y_pos_inf = l_zc([Inf, 0.5], NP)
+    @test y_pos_inf == [Inf, -Inf]
+
+    # Equality, isequal and hash
+    W1 = [1.0 -2.0; 3.0 4.0]
+    b1 = [0.5, -0.5]
+    @test FixedLinear(W1) == FixedLinear(copy(W1))
+    @test isequal(FixedLinear(W1), FixedLinear(copy(W1)))
+    @test hash(FixedLinear(W1)) == hash(FixedLinear(copy(W1)))
+    @test FixedLinear([1 -2; 3 4]) == FixedLinear(W1)
+    @test hash(FixedLinear([1 -2; 3 4])) == hash(FixedLinear(W1))
+    @test FixedLinear(W1; b = b1) == FixedLinear(copy(W1); b = copy(b1))
+    @test hash(FixedLinear(W1; b = b1)) == hash(FixedLinear(copy(W1); b = copy(b1)))
+    @test FixedLinear(W1) != FixedLinear(W1; b = zeros(2))
+    @test FixedLinear(W1; b = b1) != FixedLinear(W1; b = [0.5, 0.5])
+    @test FixedLinear(W1) != FixedLinear([1.0 -2.0; 3.0 5.0])
+end
+
+@testset "ConcatLayer: parameterless and stateful evaluation, update! and Jacobians" begin
+    # All-parameterless ConcatLayer
+    p_layer = PolynomialLayer(2, 2)
+    d_layer = DictionaryLayer(2, (sin, cos))
+    c = ConcatLayer(p_layer, d_layer)
+    @test c isa AbstractNeuralNetworks.AbstractExplicitLayer{2, 7}
+    @test input_dimension(c) == 2
+    @test output_dimension(c) == 7
+    @test parameterlength(c) == 0
+
+    for T in (Float32, Float64)
+        @test initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), T) === NamedTuple()
+        x = T[0.3, -0.7]
+        y = c(x, NP)
+        @test y isa Vector{T}
+        expected = vcat(p_layer(x, NP), d_layer(x, NP))
+        @test isapprox(y, expected; rtol = 8 * eps(T))
+        # Verify branch ordering explicitly (not reversed)
+        @test isapprox(y[1:5], p_layer(x, NP); rtol = 8 * eps(T))
+        @test isapprox(y[6:7], d_layer(x, NP); rtol = 8 * eps(T))
+        @test !isapprox(y, vcat(d_layer(x, NP), p_layer(x, NP)); rtol = 8 * eps(T))
+
+        J = ForwardDiff.jacobian(v -> c(v, NP), x)
+        J_ref = vcat(ForwardDiff.jacobian(v -> p_layer(v, NP), x),
+            ForwardDiff.jacobian(v -> d_layer(v, NP), x))
+        @test J isa Matrix{T}
+        @test isapprox(J, J_ref; rtol = 8 * eps(T))
+    end
+
+    # Single-branch ConcatLayer
+    c_single = ConcatLayer(p_layer)
+    @test input_dimension(c_single) == 2
+    @test output_dimension(c_single) == 5
+    @test parameterlength(c_single) == 0
+    @test c_single([0.3, -0.7], NP) == p_layer([0.3, -0.7], NP)
+
+    # Mixed element-type promotion across branches (Int + Float32 -> Float32)
+    c_promo = ConcatLayer(FixedLinear([-1 2]), DictionaryLayer(2, (sin, cos)))
+    y_promo = c_promo(Float32[0.3, -0.7], NP)
+    @test y_promo isa Vector{Float32}
+    @test isapprox(y_promo,
+        vcat([-1 2] * Float32[0.3, -0.7], Float32[sin(0.3f0), cos(-0.7f0)]);
+        rtol = 8 * eps(Float32))
+
+    # Stateful ConcatLayer (mixed parameterless + stateful)
+    cs = ConcatLayer(PolynomialLayer(2, 1), Linear(2, 2))
+    @test cs isa AbstractNeuralNetworks.AbstractExplicitLayer{2, 4}
+    @test input_dimension(cs) == 2
+    @test output_dimension(cs) == 4
+    @test parameterlength(cs) == 4
+
+    for T in (Float32, Float64)
+        ps = initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), T)
+        @test ps isa NamedTuple
+        @test keys(ps) == (:L1, :L2)
+        @test ps.L1 === NamedTuple()
+        @test ps.L2.W isa Matrix{T}
+        @test size(ps.L2.W) == (2, 2)
+
+        x = T[0.3, -0.7]
+        y = cs(x, ps)
+        @test y isa Vector{T}
+        expected = vcat(PolynomialLayer(2, 1)(x, NP), Linear(2, 2)(x, ps.L2))
+        @test isapprox(y, expected; rtol = 8 * eps(T))
+
+        # Jacobian w.r.t. input x
+        Jx = ForwardDiff.jacobian(v -> cs(v, ps), x)
+        Jx_ref = vcat(ForwardDiff.jacobian(v -> PolynomialLayer(2, 1)(v, NP), x),
+            ForwardDiff.jacobian(v -> Linear(2, 2)(v, ps.L2), x))
+        @test Jx isa Matrix{T}
+        @test isapprox(Jx, Jx_ref; rtol = 8 * eps(T))
+
+        # Jacobian w.r.t. parameters θ
+        θ, layout = flatten(ps)
+        @test θ isa Vector{T}
+        Jθ = ForwardDiff.jacobian(t -> cs(x, unflatten(layout, t)), θ)
+        @test Jθ isa Matrix{T}
+        @test isapprox(Jθ[1:2, :], zeros(T, 2, 4); atol = 8 * eps(T))
+        @test isapprox(Jθ[3:4, :],
+            ForwardDiff.jacobian(t -> Linear(2, 2)(x, (W = reshape(t, 2, 2),)), θ);
+            rtol = 8 * eps(T))
+
+        # update! updates stateful branch and leaves parameterless branch untouched
+        θ_upd = deepcopy(ps)
+        dθ = (L1 = NamedTuple(), L2 = (W = fill(T(2.0), 2, 2),))
+        AbstractNeuralNetworks.update!(cs, θ_upd, dθ, T(0.5))
+        @test θ_upd.L1 === NamedTuple()
+        @test isapprox(θ_upd.L2.W, ps.L2.W .+ T(1.0); rtol = 8 * eps(T))
+        @test θ_upd.L2.W != ps.L2.W
+    end
+
+    # Stateful Chain branch inside ConcatLayer
+    D = [-1 1]
+    branch_chain = NestedSymbolicChain(FixedLinear(D), Linear(1, 2))
+    cs_chain = ConcatLayer(PolynomialLayer(2, 1), branch_chain)
+    @test input_dimension(cs_chain) == 2
+    @test output_dimension(cs_chain) == 4
+    @test parameterlength(cs_chain) == 2
+    ps_ch = initialparameters(Xoshiro(0), GlorotUniform(), cs_chain, CPU(), Float64)
+    x64 = [0.4, -0.9]
+    @test close_to(cs_chain(x64, ps_ch),
+        vcat(PolynomialLayer(2, 1)(x64, NP), branch_chain(x64, ps_ch.L2)))
+    θ_ch = deepcopy(ps_ch)
+    dθ_ch = deepcopy(ps_ch)
+    AbstractNeuralNetworks.update!(cs_chain, θ_ch, dθ_ch, 0.5)
+    @test close_to(θ_ch.L2.L2.W, ps_ch.L2.L2.W .* 1.5)
+    # Also works with a bare NamedTuple for the Chain branch in update!
+    θ_nt = (L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
+    dθ_nt = (L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
+    AbstractNeuralNetworks.update!(cs_chain, θ_nt, dθ_nt, 0.5)
+    @test close_to(θ_nt.L2.L2.W, ps_ch.L2.L2.W .* 1.5)
+
+    # Nested ConcatLayer and MaskedAffine with all-false mask (0 params but non-empty NamedTuple)
+    c_nested = ConcatLayer(ConcatLayer(PolynomialLayer(2, 1), FixedLinear([-1 1])),
+        DictionaryLayer(2, (sin, cos)))
+    @test input_dimension(c_nested) == 2 && output_dimension(c_nested) == 5
+    @test parameterlength(c_nested) == 0
+    @test initialparameters(Xoshiro(0), GlorotUniform(), c_nested, CPU(), Float32) ===
+          NamedTuple()
+    @test (@inferred c_nested(Float32[0.3, -0.7], NP)) isa Vector{Float32}
+
+    c_zero_mask = ConcatLayer(PolynomialLayer(2, 1),
+        MaskedAffine(falses(2, 2); use_bias = false))
+    ps_zm = initialparameters(Xoshiro(0), GlorotUniform(), c_zero_mask, CPU(), Float64)
+    @test keys(ps_zm) == (:L1, :L2)
+    @test close_to(c_zero_mask([0.3, -0.7], ps_zm), [0.3, -0.7, 0.0, 0.0])
+
+    # Type stability of ConcatLayer evaluation and initialparameters
+    @test (@inferred c(Float32[0.3, -0.7], NP)) isa Vector{Float32}
+    @test (@inferred initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float32)) ===
+          NamedTuple()
+    @test (@inferred initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float32)) isa
+          NamedTuple
+
+    # Symbolic evaluation of both parameterless and stateful ConcatLayer
+    @variables z[1:2] w[1:4]
+    zv = collect(z)
+    wv = collect(w)
+    yc_sym = c(zv, NP)
+    @test yc_sym isa Vector{Num}
+    fc = build_function(yc_sym, zv...; expression = Val(false))[1]
+    @test close_to(fc(0.3, -0.7), c([0.3, -0.7], NP); k = 16)
+
+    ps64 = initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float64)
+    θ64, lay64 = flatten(ps64)
+    ycs_sym = cs(zv, unflatten(lay64, wv))
+    @test ycs_sym isa Vector{Num}
+    fcs = build_function(ycs_sym, zv..., wv...; expression = Val(false))[1]
+    @test close_to(fcs(0.3, -0.7, θ64...), cs([0.3, -0.7], ps64); k = 16)
+end
+
+@testset "ConcatLayer: validation and equality/hash (including Chain branches)" begin
+    @test_throws r"^ArgumentError: ConcatLayer needs at least one layer" ConcatLayer()
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 is an empty Chain" ConcatLayer(Chain())
+    @test_throws r"^ArgumentError: ConcatLayer branch 2 is an empty Chain" ConcatLayer(
+        PolynomialLayer(2, 1), Chain())
+    @test_throws r"^DimensionMismatch: ConcatLayer: branch 1 has input dimension 2, branch 2 has input dimension 3" ConcatLayer(
+        PolynomialLayer(2, 1), PolynomialLayer(3, 1))
+
+    c = ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos)))
+    @test_throws r"^DimensionMismatch: ConcatLayer expects an input of length 2, got 1" c(
+        [0.3], NP)
+    @test_throws r"^DimensionMismatch: ConcatLayer expects an input of length 2, got 3" c(
+        [0.3, 0.4, 0.5], NP)
+
+    cs = ConcatLayer(PolynomialLayer(2, 1), Linear(2, 2))
+    @test_throws r"^ArgumentError: ConcatLayer with 4 parameters cannot be evaluated with empty parameters" cs(
+        [0.3, -0.7], NP)
+    @test_throws r"^ArgumentError: ConcatLayer expects 2 branch parameter entries, got 1" cs(
+        [0.3, -0.7], (L1 = NP,))
+    @test_throws r"^ArgumentError: ConcatLayer update! expects 2 branch parameter entries, got 0" AbstractNeuralNetworks.update!(
+        cs, NP, NP, 0.5)
+    @test_throws r"^ArgumentError: ConcatLayer update! expects 2 branch gradient entries, got 1" AbstractNeuralNetworks.update!(
+        cs, initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float64), (L1 = NP,),
+        0.5)
+    @test_throws r"^DimensionMismatch: ConcatLayer type parameters \(2, 99\) do not match branch dimensions \(2, 7\)" ConcatLayer{
+        2, 99,
+        Tuple{
+            PolynomialLayer{2, 5}, DictionaryLayer{2, 2, Tuple{typeof(sin), typeof(cos)}}}}(
+        (PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos))))
+
+    # Equality and hash with Chain branches holding FixedLinear + DictionaryLayer
+    D = [-1 1]
+    c1 = ConcatLayer(PolynomialLayer(2, 2),
+        NestedSymbolicChain(FixedLinear(D), DictionaryLayer(1, (exp,))))
+    c2 = ConcatLayer(PolynomialLayer(2, 2),
+        NestedSymbolicChain(FixedLinear(copy(D)), DictionaryLayer(1, (exp,))))
+    @test c1 == c2
+    @test isequal(c1, c2)
+    @test hash(c1) == hash(c2)
+    @test c1 != ConcatLayer(
+        NestedSymbolicChain(FixedLinear(D), DictionaryLayer(1, (exp,))),
+        PolynomialLayer(2, 2))
+    @test c1 != ConcatLayer(PolynomialLayer(2, 2))
+    @test c1 != ConcatLayer(PolynomialLayer(2, 2),
+        NestedSymbolicChain(FixedLinear([-1 2]), DictionaryLayer(1, (exp,))))
+
+    # Chain hash directly
+    ch1 = NestedSymbolicChain(FixedLinear(D), DictionaryLayer(1, (exp,)))
+    ch2 = NestedSymbolicChain(FixedLinear(copy(D)), DictionaryLayer(1, (exp,)))
+    @test ch1 == ch2
+    @test isequal(ch1, ch2)
+    @test hash(ch1) == hash(ch2)
 end
 
 @testset "Equality and hash of the new layers" begin
@@ -249,7 +623,17 @@ end
                 MaskedAffine(Bool[1 1 0; 0 1 1])]),
         # Same type and same input column per weight; only the output rows differ.
         (MaskedAffine(Bool[1 0; 0 1]), MaskedAffine(Bool[1 0; 0 1]),
-            [MaskedAffine(Bool[0 1; 1 0])])
+            [MaskedAffine(Bool[0 1; 1 0])]),
+        (FixedLinear([1.0 -2.0; 3.0 4.0]; b = [0.5, -0.5]),
+            FixedLinear([1.0 -2.0; 3.0 4.0]; b = [0.5, -0.5]),
+            [FixedLinear([1.0 -2.0; 3.0 4.0]),
+                FixedLinear([1.0 -2.0; 3.0 5.0]; b = [0.5, -0.5]),
+                FixedLinear([1.0 -2.0; 3.0 4.0]; b = [0.5, 0.5])]),
+        (ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos))),
+            ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos))),
+            [ConcatLayer(DictionaryLayer(2, (sin, cos)), PolynomialLayer(2, 2)),
+                ConcatLayer(PolynomialLayer(2, 2)),
+                ConcatLayer(PolynomialLayer(2, 3), DictionaryLayer(2, (sin, cos)))])
     ]
     for (a, b, others) in cases
         @test a == b
@@ -268,7 +652,9 @@ function layer_cases()
         (PolynomialLayer(2, 2; include_constant = true), [0.2, 0.6]),
         (ProductLayer(3), [0.2, 0.6, -0.4]),
         (DictionaryLayer(2, (exp, sin, cos); channels = (1, 2, 2)), [0.2, 0.6]),
-        (MaskedAffine(mask), [0.2, 0.6, -0.4])
+        (MaskedAffine(mask), [0.2, 0.6, -0.4]),
+        (FixedLinear([1 -2; 3 4]; b = [5, -1]), [0.2, 0.6]),
+        (ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos))), [0.2, 0.6])
     ]
 end
 

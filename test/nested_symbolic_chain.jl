@@ -30,6 +30,7 @@ end
 
 @testset "Docstrings of the new exports" begin
     for name in (:PolynomialLayer, :DictionaryLayer, :ProductLayer, :MaskedAffine,
+        :FixedLinear, :ConcatLayer,
         :NestedSymbolicChain, :nested_symbolic_pr, :nested_symbolic_prp,
         :parameter_partition)
         @test name in names(AbstractNeuralNetworks)
@@ -263,4 +264,97 @@ end
     c = pr_raw_chain()
     ps = initialparameters(Xoshiro(0), GlorotUniform(), c, CPU(), Float64)
     @test close_to(c(Real[0.3], ps), c([0.3], ps))
+end
+
+@testset "NestedSymbolicChain with ConcatLayer and FixedLinear" begin
+    D = [-1 1]
+    diff_exp = NestedSymbolicChain(FixedLinear(D), DictionaryLayer(1, (exp,)))
+    feat = ConcatLayer(PolynomialLayer(2, 2), diff_exp)
+    @test input_dimension(feat) == 2
+    @test output_dimension(feat) == 6
+    @test parameterlength(feat) == 0
+    @test initialparameters(Xoshiro(0), GlorotUniform(), feat, CPU(), Float64) ===
+          NamedTuple()
+
+    chain = NestedSymbolicChain(feat, Linear(6, 1))
+    @test input_dimension(chain) == 2
+    @test output_dimension(chain) == 1
+    @test parameterlength(chain) == 6
+    @test NeuralNetwork(chain, CPU(), Float64) isa NeuralNetwork
+
+    # Precision, evaluation, ForwardDiff and parameter_partition in Float32 and Float64
+    for T in (Float32, Float64)
+        ps = initialparameters(Xoshiro(0), GlorotUniform(), chain, CPU(), T)
+        @test ps.L1 === NamedTuple()
+        @test ps.L2.W isa Matrix{T}
+        r = parameter_partition(chain, ps)
+        @test r.nonlinear == 1:0
+        @test isempty(r.nonlinear)
+        @test r.linear == 1:6
+        @test FlatParameters(ps)[r.linear] == vec(ps.L2.W)
+
+        x = T[0.3, -0.7]
+        y = chain(x, ps)
+        @test y isa Vector{T}
+        feat_val = vcat(PolynomialLayer(2, 2)(x, NamedTuple()), [exp(x[2] - x[1])])
+        @test isapprox(y, ps.L2.W * feat_val; rtol = 8 * eps(T))
+
+        θ, layout = flatten(ps)
+        @test θ isa Vector{T}
+        Jθ = ForwardDiff.jacobian(t -> chain(x, unflatten(layout, t)), θ)
+        @test Jθ isa Matrix{T}
+        @test isapprox(vec(Jθ), feat_val; rtol = 8 * eps(T))
+
+        Jx = ForwardDiff.jacobian(v -> chain(v, ps), x)
+        @test Jx isa Matrix{T}
+        Jx_ref = ps.L2.W * vcat(
+            ForwardDiff.jacobian(v -> PolynomialLayer(2, 2)(v, NamedTuple()), x),
+            [-exp(x[2] - x[1]) exp(x[2] - x[1])])
+        @test isapprox(Jx, Jx_ref; rtol = 8 * eps(T))
+    end
+
+    # Symbolic evaluation of the composed chain
+    ps64 = initialparameters(Xoshiro(0), GlorotUniform(), chain, CPU(), Float64)
+    θ64, layout64 = flatten(ps64)
+    @variables z[1:2] w[1:6]
+    zv = collect(z)
+    wv = collect(w)
+    ysym = chain(zv, unflatten(layout64, wv))
+    @test ysym isa Vector{Num}
+    f = build_function(ysym, zv..., wv...; expression = Val(false))[1]
+    @test close_to(f(0.3, -0.7, θ64...), chain([0.3, -0.7], ps64); k = 16)
+
+    # Stateful ConcatLayer inside NestedSymbolicChain: nonlinear + linear partition
+    chain_stateful = NestedSymbolicChain(
+        ConcatLayer(PolynomialLayer(2, 1), Linear(2, 2)), Linear(4, 1))
+    ps_sf = initialparameters(Xoshiro(0), GlorotUniform(), chain_stateful, CPU(), Float64)
+    r_sf = parameter_partition(chain_stateful, ps_sf)
+    @test r_sf.nonlinear == 1:4
+    @test r_sf.linear == 5:8
+    @test FlatParameters(ps_sf)[r_sf.linear] == linear_block(chain_stateful, ps_sf)
+
+    # FixedLinear last: NOT a linear readout (_is_linear_readout == false, linear range empty)
+    fl_last = FixedLinear([1.5 -0.5 2.0])
+    @test !AbstractNeuralNetworks._is_linear_readout(fl_last)
+    @test !AbstractNeuralNetworks._is_linear_readout(feat)
+    chain_fl_last = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 3), fl_last)
+    ps_fl = initialparameters(Xoshiro(0), GlorotUniform(), chain_fl_last, CPU(), Float64)
+    @test parameterlength(chain_fl_last) == 6
+    r_fl = parameter_partition(chain_fl_last, ps_fl)
+    @test r_fl.nonlinear == 1:6
+    @test r_fl.linear == 7:6
+    @test isempty(r_fl.linear)
+
+    # Dimension validation on NestedSymbolicChain with ConcatLayer
+    @test_throws r"^DimensionMismatch: NestedSymbolicChain: layer 1 has 6 outputs, layer 2 has 5 inputs" NestedSymbolicChain(
+        feat, Linear(5, 1))
+
+    # Equality and hash of composed NestedSymbolicChain
+    chain2 = NestedSymbolicChain(
+        ConcatLayer(PolynomialLayer(2, 2),
+            NestedSymbolicChain(FixedLinear(copy(D)), DictionaryLayer(1, (exp,)))),
+        Linear(6, 1))
+    @test chain == chain2
+    @test isequal(chain, chain2)
+    @test hash(chain) == hash(chain2)
 end

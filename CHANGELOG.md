@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Parameterless `FixedLinear` and parallel `ConcatLayer` layers.** `FixedLinear(W; b = nothing)`
+  applies a fixed linear or affine map `W * x` (or `W * x + b`) with zero trainable parameters
+  (`parameterlength == 0`, `initialparameters === NamedTuple()`, `update! === nothing`), copying
+  `W` and `b` at construction and keeping their element types so integer weights preserve
+  `Float32` inputs without promoting to `Float64`. `ConcatLayer(layers...)` evaluates one or more
+  `AbstractLayer` or `Chain` branches on the same input vector and concatenates their outputs in
+  order, returning `NamedTuple()` from `initialparameters` when every branch is parameterless and
+  per-branch parameters keyed `:L1, :L2, …` when any branch carries parameters. Both layers
+  subtype `AbstractExplicitLayer{M, N}`, implement value equality and `hash`, evaluate on
+  `Float32`, `Float64`, `ForwardDiff.Dual` and `Symbolics.Num`, and compose inside
+  `NestedSymbolicChain` and `parameter_partition`. The package gains no dependency.
+
+### Bug Fixes
+
+- **`Base.hash(c::Chain, h::UInt)` hashes the chain's layers**, matching `Chain`'s value-based
+  `==` and `isequal` so that equal chains containing layers with array fields (such as
+  `PolynomialLayer`, `MaskedAffine` or `FixedLinear`) produce equal hashes.
+
 ### Dependencies and tests
 
 - **Test allocation checks take the minimum of five warm readings through `min_allocated`.**

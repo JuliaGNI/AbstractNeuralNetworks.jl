@@ -56,16 +56,21 @@ include("layers/dense.jl")
 include("layers/affine.jl")
 include("layers/linear.jl")
 
-export PolynomialLayer, ProductLayer, DictionaryLayer, MaskedAffine
+export PolynomialLayer, ProductLayer, DictionaryLayer, MaskedAffine, FixedLinear
 
 include("layers/polynomial.jl")
 include("layers/product.jl")
 include("layers/dictionary.jl")
 include("layers/masked_affine.jl")
+include("layers/fixed_linear.jl")
 
 export Chain
 
 include("chain.jl")
+
+export ConcatLayer
+
+include("layers/concat.jl")
 
 using NeuralNetworkParameters: parameterlayout, parameterrange
 
