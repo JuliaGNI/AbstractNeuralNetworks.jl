@@ -148,26 +148,20 @@ parameterlength(layer::ConcatLayer) = sum(parameterlength, layer.layers)
 _unwrap_branch_params(p::NetworkParameters) = params(p)
 _unwrap_branch_params(p::NamedTuple) = p
 
-@generated function _update_branches!(
-        ls::Tuple, bθs::Tuple, bdθs::Tuple, η::AbstractFloat)
+@generated function _prepare_branches(ls::Tuple, bθs::Tuple, bdθs::Tuple)
     K = fieldcount(ls)
-    calls = [:(_update_branch!(ls[$i], bθs[$i], bdθs[$i], η)) for i in 1:K]
-    push!(calls, :(return nothing))
-    return Expr(:block, calls...)
+    exprs = [:(_prepare_update(ls[$i], bθs[$i], bdθs[$i])) for i in 1:K]
+    return :(tuple($(exprs...)))
 end
 
-_update_branch!(l::AbstractLayer, θ, dθ, η::AbstractFloat) = update!(l, θ, dθ, η)
-function _update_branch!(
-        c::Chain, θ::Union{NetworkParameters, NamedTuple},
-        dθ::Union{NetworkParameters, NamedTuple}, η::AbstractFloat)
-    ks = _layerkeys_val(c)
-    bθs = _extract_named_tuple(ks, _unwrap_branch_params(θ), "update! Chain parameter")
-    bdθs = _extract_named_tuple(ks, _unwrap_branch_params(dθ), "update! Chain gradient")
-    _update_branches!(layers(c), bθs, bdθs, η)
-    return nothing
+_prepare_update(::AbstractLayer, θ, dθ) = θ => dθ
+
+function _prepare_update(::ConcatLayer, θ, dθ)
+    throw(ArgumentError(
+        "ConcatLayer expects NamedTuple parameters and gradients in update!"))
 end
 
-function update!(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple, η::AbstractFloat)
+function _prepare_update(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple)
     if isempty(θ) && isempty(dθ)
         _has_empty_params(layer) && return nothing
         throw(ArgumentError(
@@ -176,7 +170,41 @@ function update!(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple, η::Abstra
     ks = _branchkeys_val(layer)
     bθs = _extract_named_tuple(ks, θ, "update! branch parameter")
     bdθs = _extract_named_tuple(ks, dθ, "update! branch gradient")
-    _update_branches!(layer.layers, bθs, bdθs, η)
+    return _prepare_branches(layer.layers, bθs, bdθs)
+end
+
+function _prepare_update(
+        c::Chain, θ::Union{NetworkParameters, NamedTuple},
+        dθ::Union{NetworkParameters, NamedTuple})
+    ks = _layerkeys_val(c)
+    bθs = _extract_named_tuple(ks, _unwrap_branch_params(θ), "update! Chain parameter")
+    bdθs = _extract_named_tuple(ks, _unwrap_branch_params(dθ), "update! Chain gradient")
+    return _prepare_branches(layers(c), bθs, bdθs)
+end
+
+@generated function _apply_branches!(ls::Tuple, prepared::Tuple, η::AbstractFloat)
+    K = fieldcount(ls)
+    calls = [:(_apply_update!(ls[$i], prepared[$i], η)) for i in 1:K]
+    push!(calls, :(return nothing))
+    return Expr(:block, calls...)
+end
+
+function _apply_update!(l::AbstractLayer, p::Pair, η::AbstractFloat)
+    update!(l, p.first, p.second, η)
+end
+_apply_update!(::ConcatLayer, ::Nothing, ::AbstractFloat) = nothing
+function _apply_update!(layer::ConcatLayer, prepared::Tuple, η::AbstractFloat)
+    _apply_branches!(layer.layers, prepared, η)
+    return nothing
+end
+function _apply_update!(c::Chain, prepared::Tuple, η::AbstractFloat)
+    _apply_branches!(layers(c), prepared, η)
+    return nothing
+end
+
+function update!(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple, η::AbstractFloat)
+    prepared = _prepare_update(layer, θ, dθ)
+    _apply_update!(layer, prepared, η)
     return nothing
 end
 

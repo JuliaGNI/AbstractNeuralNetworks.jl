@@ -642,6 +642,29 @@ end
     @test (@inferred c_nested(Float32[0.3, -0.7], NP)) isa Vector{Float32}
     @test AbstractNeuralNetworks.update!(c_nested, NP, NP, 0.5) === nothing
 
+    # Nested stateful ConcatLayer update! (Float32 and Float64) and nested keyless ConcatLayer
+    cs_nested_cat = ConcatLayer(Linear(2, 2), ConcatLayer(Linear(2, 2)))
+    for T in (Float32, Float64)
+        ps_nc = initialparameters(Xoshiro(0), GlorotUniform(), cs_nested_cat, CPU(), T)
+        θ_nc = deepcopy(ps_nc)
+        dθ_nc = (L1 = (W = fill(T(2.0), 2, 2),), L2 = (L1 = (W = fill(T(4.0), 2, 2),),))
+        @test (@inferred AbstractNeuralNetworks.update!(cs_nested_cat, θ_nc, dθ_nc, T(0.5))) ===
+              nothing
+        @test isapprox(θ_nc.L1.W, ps_nc.L1.W .+ T(1.0); rtol = 8 * eps(T))
+        @test isapprox(θ_nc.L2.L1.W, ps_nc.L2.L1.W .+ T(2.0); rtol = 8 * eps(T))
+    end
+
+    cs_keyless_cat = ConcatLayer(
+        Linear(2, 2), ConcatLayer(PolynomialLayer(2, 1), FixedLinear([-1 1])))
+    for T in (Float32, Float64)
+        W1 = T[1.0 -2.0; 3.0 4.0]
+        θ_kl = (L1 = (W = copy(W1),), L2 = NP)
+        dθ_kl = (L1 = (W = fill(T(2.0), 2, 2),), L2 = NP)
+        @test (@inferred AbstractNeuralNetworks.update!(cs_keyless_cat, θ_kl, dθ_kl, T(0.5))) ===
+              nothing
+        @test θ_kl.L1.W == W1 .+ one(T)
+    end
+
     # Valid nested Chain inside ConcatLayer
     c_nested_ch = ConcatLayer(Chain(Chain(PolynomialLayer(2, 1))))
     @test input_dimension(c_nested_ch) == 2 && output_dimension(c_nested_ch) == 2
@@ -779,6 +802,64 @@ end
     ps_csch = initialparameters(Xoshiro(0), GlorotUniform(), cs_ch, CPU(), Float64)
     @test_throws r"^ArgumentError: ConcatLayer expects update! Chain gradient keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
         cs_ch, deepcopy(ps_csch), (L1 = NP, L2 = (bad = ps_csch.L2.L1,)), 0.5)
+
+    # Atomic validation before mutation in ConcatLayer update! (stateful earlier branch untouched)
+    cs_s_ch = ConcatLayer(Linear(2, 2), Chain(Linear(2, 2)))
+    ps_s_ch = initialparameters(Xoshiro(0), GlorotUniform(), cs_s_ch, CPU(), Float64)
+    θ_s_ch = deepcopy(ps_s_ch)
+    dθ_bad_ch = (L1 = (W = fill(100.0, 2, 2),), L2 = (bad = (W = fill(1.0, 2, 2),),))
+    @test_throws r"^ArgumentError: ConcatLayer expects update! Chain gradient keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_s_ch, θ_s_ch, dθ_bad_ch, 1.0)
+    @test θ_s_ch.L1.W == ps_s_ch.L1.W
+
+    θ_bad_ch = (L1 = deepcopy(ps_s_ch.L1), L2 = (bad = deepcopy(ps_s_ch.L2.L1),))
+    @test_throws r"^ArgumentError: ConcatLayer expects update! Chain parameter keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_s_ch, θ_bad_ch, ps_s_ch, 1.0)
+    @test θ_bad_ch.L1.W == ps_s_ch.L1.W
+
+    cs_s_cat = ConcatLayer(Linear(2, 2), ConcatLayer(Linear(2, 2)))
+    ps_s_cat = initialparameters(Xoshiro(0), GlorotUniform(), cs_s_cat, CPU(), Float64)
+    θ_s_cat = deepcopy(ps_s_cat)
+    dθ_bad_cat = (L1 = (W = fill(100.0, 2, 2),), L2 = (bad = (W = fill(1.0, 2, 2),),))
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch gradient keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_s_cat, θ_s_cat, dθ_bad_cat, 1.0)
+    @test θ_s_cat.L1.W == ps_s_cat.L1.W
+
+    θ_bad_cat = (L1 = deepcopy(ps_s_cat.L1), L2 = (bad = deepcopy(ps_s_cat.L2.L1),))
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch parameter keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_s_cat, θ_bad_cat, ps_s_cat, 1.0)
+    @test θ_bad_cat.L1.W == ps_s_cat.L1.W
+
+    θ_non_nt_cat = (L1 = deepcopy(ps_s_cat.L1), L2 = (deepcopy(ps_s_cat.L2.L1),))
+    dθ_non_nt_cat = (L1 = (W = fill(100.0, 2, 2),), L2 = (ps_s_cat.L2.L1,))
+    @test_throws r"^ArgumentError: ConcatLayer expects NamedTuple parameters and gradients in update!" AbstractNeuralNetworks.update!(
+        cs_s_cat, θ_non_nt_cat, dθ_non_nt_cat, 1.0)
+    @test θ_non_nt_cat.L1.W == ps_s_cat.L1.W
+
+    cs_deep = ConcatLayer(Chain(Linear(2, 2), Chain(Linear(2, 2))))
+    ps_deep = initialparameters(Xoshiro(0), GlorotUniform(), cs_deep, CPU(), Float64)
+    θ_deep = deepcopy(ps_deep)
+    dθ_bad_deep = (
+        L1 = (L1 = (W = fill(5.0, 2, 2),), L2 = (bad = (W = fill(1.0, 2, 2),),)),)
+    @test_throws r"^ArgumentError: ConcatLayer expects update! Chain gradient keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_deep, θ_deep, dθ_bad_deep, 1.0)
+    @test θ_deep.L1.L1.W == ps_deep.L1.L1.W
+
+    W1_atom = [1.0 -2.0; 3.0 4.0]
+    cs_s_keyed0 = ConcatLayer(Linear(2, 2), ConcatLayer(PolynomialLayer(2, 1), Linear(2, 0)))
+    θ_s_k0 = (L1 = (W = copy(W1_atom),), L2 = NP)
+    dθ_s_k0 = (L1 = (W = fill(100.0, 2, 2),), L2 = NP)
+    @test_throws r"^ArgumentError: ConcatLayer has branches that require parameter keys and cannot run update! with empty parameters" AbstractNeuralNetworks.update!(
+        cs_s_keyed0, θ_s_k0, dθ_s_k0, 1.0)
+    @test θ_s_k0.L1.W == W1_atom
+
+    cs_s_kl = ConcatLayer(
+        Linear(2, 2), ConcatLayer(PolynomialLayer(2, 1), FixedLinear([-1 1])))
+    θ_s_kl_half = (L1 = (W = copy(W1_atom),), L2 = NP)
+    dθ_s_kl_half = (L1 = (W = fill(100.0, 2, 2),), L2 = (L1 = NP, L2 = NP))
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch parameter keys \(:L1, :L2\), got \(\)" AbstractNeuralNetworks.update!(
+        cs_s_kl, θ_s_kl_half, dθ_s_kl_half, 1.0)
+    @test θ_s_kl_half.L1.W == W1_atom
 
     @test_throws r"^DimensionMismatch: ConcatLayer type parameters \(2, 99\) do not match branch dimensions \(2, 7\)" ConcatLayer{
         2, 99,

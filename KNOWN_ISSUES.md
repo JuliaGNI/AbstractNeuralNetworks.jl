@@ -91,3 +91,27 @@
 - **kind:** found late
 - **found:** 2026-12-13, a limit of the decided index check: an index is valid when
   `c isa Integer && c ≥ 1` (and `c ≤ m`)
+
+### K11 · `Chain` evaluation reads `NamedTuple` parameters by position rather than by key name.
+
+- **location:** `src/chain.jl` `@inline applychain(layers::Tuple, x, ps::NamedTuple)`
+- **evidence:** `applychain` delegates to `values(ps)`, ignoring key names, whereas `ConcatLayer`
+  `update!` validates `Chain` branch keys by name. On `ch = Chain(Linear(2, 2), Linear(2, 2))`
+  with `W1 = [1.0 2.0; 0.0 1.0]` and `W2 = [0.0 1.0; 1.0 0.0]`,
+  `ch([1.0, 2.0], (L1 = (W = W1,), L2 = (W = W2,)))` returns `[2.0, 5.0]`, reordering the keys to
+  `(L2 = (W = W2,), L1 = (W = W1,))` returns `[4.0, 1.0]`, and unknown keys
+  `(foo = (W = W1,), bar = (W = W2,))` return `[2.0, 5.0]` without throwing.
+- **kind:** found late
+- **found:** 2026-12-26
+
+### K12 · `ConcatLayer` `update!` rejects `Tuple` parameters on `Chain` branches.
+
+- **location:** `src/layers/concat.jl` `c::Chain, θ::Union{NetworkParameters, NamedTuple},`
+- **evidence:** `_prepare_update(c::Chain, ...)` accepts `Union{NetworkParameters, NamedTuple}` so
+  that nested `Chain` branch parameters and gradients are validated by key name, unlike
+  `update!(::Chain, ::Tuple, ::Tuple, ::AbstractFloat)`. Calling
+  `AbstractNeuralNetworks.update!(ConcatLayer(PolynomialLayer(2, 1), Chain(Linear(2, 2))), (L1 = NamedTuple(), L2 = ((W = zeros(2, 2),),)), (L1 = NamedTuple(), L2 = ((W = zeros(2, 2),),)), 0.5)`
+  throws `MethodError`.
+- **kind:** found late
+- **found:** 2026-12-26, a limit of the `NamedTuple`/`NetworkParameters` key-matching contract
+  decided for `ConcatLayer` `update!`
