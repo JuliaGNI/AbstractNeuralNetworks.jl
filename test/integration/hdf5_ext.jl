@@ -10,6 +10,20 @@ import AbstractNeuralNetworks: params
 struct TestArchitecture <: AbstractNeuralNetworks.Architecture end
 AbstractNeuralNetworks.Chain(::TestArchitecture) = Chain(Dense(4, 4, tanh), Linear(4, 4))
 
+function check_saved_h5(path, nn)
+    HDF5.h5open(path, "r") do h5
+        @test Set(keys(h5)) == Set(["L1", "L2"])
+        @test haskey(h5, "L1") && Set(keys(h5["L1"])) == Set(["W", "b"])
+        @test haskey(h5, "L2") && Set(keys(h5["L2"])) == Set(["W"])
+        @test haskey(h5, "L1") && haskey(h5["L1"], "W") &&
+              read(h5["L1"]["W"]) == params(nn).L1.W
+        @test haskey(h5, "L1") && haskey(h5["L1"], "b") &&
+              read(h5["L1"]["b"]) == params(nn).L1.b
+        @test haskey(h5, "L2") && haskey(h5["L2"], "W") &&
+              read(h5["L2"]["W"]) == params(nn).L2.W
+    end
+end
+
 @testset "save/load roundtrip ($T)" for T in (Float32, Float64)
     arch = TestArchitecture()
     Random.seed!(1)
@@ -20,6 +34,7 @@ AbstractNeuralNetworks.Chain(::TestArchitecture) = Chain(Dense(4, 4, tanh), Line
     mktempdir() do dir
         path = joinpath(dir, "nn.h5")
         AbstractNeuralNetworks.save(path, nn)
+        check_saved_h5(path, nn)
         nn2 = AbstractNeuralNetworks.load(NeuralNetwork, path, arch)
 
         @test params(nn) == params(nn2)
@@ -40,6 +55,7 @@ end
         HDF5.h5open(path, "w") do h5
             AbstractNeuralNetworks.save(h5, nn)
         end
+        check_saved_h5(path, nn)
         nn2 = HDF5.h5open(path, "r") do h5
             AbstractNeuralNetworks.load(NeuralNetwork, h5, arch)
         end

@@ -8,12 +8,11 @@ output is the promoted type of the op results, not `eltype(x)`: `exp` of an `Int
 `Float64`.
 
 With `channels = nothing`, op `k` reads input `k` when `m == length(ops)`, and every op reads
-``x_1`` when `m == 1`. An explicit `channels` has `length(ops)` entries, each an integer in
-`1:m`. The constructor throws an `ArgumentError` for an empty `ops`, for `channels = nothing` with
-any other `m`, and for an explicit `channels` of another length or with an entry that is not an
-integer in `1:m`; the layer
-throws a `DimensionMismatch` for an input whose length is not `m`. The parameters are
-`NamedTuple()`.
+``x_1`` when `m == 1`. An explicit `channels` has `length(ops)` entries, each a non-`Bool`
+integer in `1:m`. The constructor throws an `ArgumentError` for an empty `ops`, for
+`channels = nothing` with any other `m`, and for an explicit `channels` of another length or
+with an entry that is a `Bool` or not an integer in `1:m`; the layer throws a
+`DimensionMismatch` for an input whose length is not `m`. The parameters are `NamedTuple()`.
 
 # Examples
 
@@ -52,12 +51,13 @@ function DictionaryLayer(m::Integer, ops::Tuple; channels = nothing)
 end
 
 # Check explicit `channels` as given, before a conversion or a `maximum` acts on them: one entry
-# per op, each an integer of at least 1. The bound by the input dimension is the caller's.
+# per op, each a non-`Bool` integer of at least 1. The bound by the input dimension is the
+# caller's.
 function _check_channels(channels, n::Integer)
     length(channels) == n || throw(ArgumentError(
         "DictionaryLayer needs one channel per op: $(length(channels)) channels, $n ops"))
-    all(c -> c isa Integer && c ≥ 1, channels) || throw(ArgumentError(
-        "DictionaryLayer needs every channel to be an integer ≥ 1, got $(channels)"))
+    all(c -> c isa Integer && !(c isa Bool) && c ≥ 1, channels) || throw(ArgumentError(
+        "DictionaryLayer needs every channel to be an integer ≥ 1 (not Bool), got $(channels)"))
     return channels
 end
 
