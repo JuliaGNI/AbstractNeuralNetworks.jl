@@ -66,7 +66,7 @@ end
 @inline applychain(layers::Tuple, x, ps::NetworkParameters) = applychain(layers, x, values(ps))
 
 # The bare `NamedTuple` of a whole set. `SymbolicNeuralNetworks`' `SymbolicNeuralNetwork` admits one as
-# its parameters and calls its chain with it. Without this method, the test in `test/chain_tests.jl` that
+# its parameters and calls its chain with it. Without this method, the test in `test/chain.jl` that
 # calls a `Chain` with a bare `NamedTuple` fails, and so does SNN's testset "parameters nested in a plain
 # NamedTuple".
 #

@@ -56,7 +56,7 @@ end
 function _check_channels(channels, n::Integer)
     length(channels) == n || throw(ArgumentError(
         "DictionaryLayer needs one channel per op: $(length(channels)) channels, $n ops"))
-    all(c -> c isa Integer && c ≥ 1, channels) || throw(ArgumentError(
+    all(c -> c isa Integer && !(c isa Bool) && c ≥ 1, channels) || throw(ArgumentError(
         "DictionaryLayer needs every channel to be an integer ≥ 1, got $(channels)"))
     return channels
 end

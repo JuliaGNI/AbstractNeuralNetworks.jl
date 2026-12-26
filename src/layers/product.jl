@@ -46,7 +46,7 @@ function ProductLayer(m::Integer; pairs = nothing)
     return ProductLayer{Int(m), Int(m) + length(_pairs)}(_pairs)
 end
 
-_is_index(i, m) = i isa Integer && 1 ≤ i ≤ m
+_is_index(i, m) = i isa Integer && !(i isa Bool) && 1 ≤ i ≤ m
 
 function (layer::ProductLayer{M})(x::AbstractVector, ps::NamedTuple) where {M}
     length(x) == M || throw(DimensionMismatch(

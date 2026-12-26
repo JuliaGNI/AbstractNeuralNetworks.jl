@@ -26,6 +26,13 @@ p = initialparameters(Random.default_rng(), OneInitializer(), l, CPU(), Float64)
 @test l(i, p) == l(o1, i, p) == AbstractNeuralNetworks.apply!(o2, l, i, p) == 2 .* i
 @test !AbstractNeuralNetworks.usebias(l)
 
+@testset "parameterlength" begin
+    @test parameterlength(Dense(3, 2, tanh)) == 8
+    @test parameterlength(Dense(3, 2, tanh; use_bias = false)) == 6
+    @test parameterlength(Dense(2, 5, tanh)) == 15
+    @test parameterlength(Dense(2, 5, tanh; use_bias = false)) == 10
+end
+
 # `Dense` on a tensor of rank 3 and 4, checked against the layer applied to each column `x[:, I]`
 # in both element types, in the gradient, and on a JLArray, the device stand-in reachable from
 # the test suite.
