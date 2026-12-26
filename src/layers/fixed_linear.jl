@@ -38,24 +38,31 @@ struct FixedLinear{M, N, WT <: AbstractMatrix, BT <: Union{Nothing, AbstractVect
     function FixedLinear{M, N, WT, BT}(W::WT,
             b::BT) where {
             M, N, WT <: AbstractMatrix, BT <: Union{Nothing, AbstractVector}}
-        isempty(W) && throw(ArgumentError(
-            "FixedLinear needs a nonempty weight matrix, got size $(size(W))"))
-        M isa Int && N isa Int && M ≥ 1 && N ≥ 1 ||
-            throw(ArgumentError("FixedLinear needs positive integer dimensions, got ($M, $N)"))
-        Base.require_one_based_indexing(W)
-        size(W) == (N, M) || throw(DimensionMismatch(
-            "FixedLinear weight matrix has size $(size(W)), expected $((N, M))"))
-        if b !== nothing
-            Base.require_one_based_indexing(b)
-            length(b) == N || throw(DimensionMismatch(
-                "FixedLinear expects a bias vector of length $N, got $(length(b))"))
-        end
+        _check_fixed_linear_args(M, N, W, b)
         return new{M, N, WT, BT}(W, b)
     end
 end
 
+function _check_fixed_linear_args(
+        M, N, W::AbstractMatrix, b::Union{Nothing, AbstractVector})
+    isempty(W) && throw(ArgumentError(
+        "FixedLinear needs a nonempty weight matrix, got size $(size(W))"))
+    M isa Int && N isa Int && M ≥ 1 && N ≥ 1 ||
+        throw(ArgumentError("FixedLinear needs positive integer dimensions, got ($M, $N)"))
+    Base.require_one_based_indexing(W)
+    size(W) == (N, M) || throw(DimensionMismatch(
+        "FixedLinear weight matrix has size $(size(W)), expected $((N, M))"))
+    if b !== nothing
+        Base.require_one_based_indexing(b)
+        length(b) == N || throw(DimensionMismatch(
+            "FixedLinear expects a bias vector of length $N, got $(length(b))"))
+    end
+    return nothing
+end
+
 function FixedLinear(W::AbstractMatrix; b::Union{Nothing, AbstractVector} = nothing)
     n, m = size(W)
+    _check_fixed_linear_args(m, n, W, b)
     W_copy = copy(W)
     b_copy = b === nothing ? nothing : copy(b)
     return FixedLinear{m, n, typeof(W_copy), typeof(b_copy)}(W_copy, b_copy)

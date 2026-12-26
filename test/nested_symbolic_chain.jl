@@ -324,26 +324,39 @@ end
     f = build_function(ysym, zv..., wv...; expression = Val(false))[1]
     @test close_to(f(0.3, -0.7, θ64...), chain([0.3, -0.7], ps64); k = 16)
 
-    # Stateful ConcatLayer inside NestedSymbolicChain: nonlinear + linear partition
+    # Stateful ConcatLayer inside NestedSymbolicChain: nonlinear + linear partition in Float32 and Float64
     chain_stateful = NestedSymbolicChain(
         ConcatLayer(PolynomialLayer(2, 1), Linear(2, 2)), Linear(4, 1))
-    ps_sf = initialparameters(Xoshiro(0), GlorotUniform(), chain_stateful, CPU(), Float64)
-    r_sf = parameter_partition(chain_stateful, ps_sf)
-    @test r_sf.nonlinear == 1:4
-    @test r_sf.linear == 5:8
-    @test FlatParameters(ps_sf)[r_sf.linear] == linear_block(chain_stateful, ps_sf)
+    for T in (Float32, Float64)
+        ps_sf = initialparameters(Xoshiro(0), GlorotUniform(), chain_stateful, CPU(), T)
+        @test eltype(FlatParameters(ps_sf)) === T
+        r_sf = parameter_partition(chain_stateful, ps_sf)
+        @test r_sf.nonlinear == 1:4
+        @test r_sf.linear == 5:8
+        @test FlatParameters(ps_sf)[r_sf.linear] == vec(ps_sf.L2.W)
+        @test chain_stateful(T[0.3, -0.7], ps_sf) isa Vector{T}
+    end
 
     # FixedLinear last: NOT a linear readout (_is_linear_readout == false, linear range empty)
     fl_last = FixedLinear([1.5 -0.5 2.0])
     @test !AbstractNeuralNetworks._is_linear_readout(fl_last)
     @test !AbstractNeuralNetworks._is_linear_readout(feat)
     chain_fl_last = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 3), fl_last)
-    ps_fl = initialparameters(Xoshiro(0), GlorotUniform(), chain_fl_last, CPU(), Float64)
     @test parameterlength(chain_fl_last) == 6
-    r_fl = parameter_partition(chain_fl_last, ps_fl)
-    @test r_fl.nonlinear == 1:6
-    @test r_fl.linear == 7:6
-    @test isempty(r_fl.linear)
+    for T in (Float32, Float64)
+        ps_fl = initialparameters(Xoshiro(0), GlorotUniform(), chain_fl_last, CPU(), T)
+        @test eltype(FlatParameters(ps_fl)) === T
+        r_fl = parameter_partition(chain_fl_last, ps_fl)
+        @test r_fl.nonlinear == 1:6
+        @test r_fl.linear == 7:6
+        @test isempty(r_fl.linear)
+    end
+    # Float32 weights on FixedLinear last preserve Float32 evaluation output
+    chain_fl_last32 = NestedSymbolicChain(
+        PolynomialLayer(2, 1), Linear(2, 3), FixedLinear(Float32[1.5 -0.5 2.0]))
+    ps_fl32 = initialparameters(
+        Xoshiro(0), GlorotUniform(), chain_fl_last32, CPU(), Float32)
+    @test chain_fl_last32(Float32[0.3, -0.7], ps_fl32) isa Vector{Float32}
 
     # Dimension validation on NestedSymbolicChain with ConcatLayer
     @test_throws r"^DimensionMismatch: NestedSymbolicChain: layer 1 has 6 outputs, layer 2 has 5 inputs" NestedSymbolicChain(

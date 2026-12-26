@@ -300,14 +300,19 @@ end
         @test isapprox(J_int, T.(W_int); rtol = 8 * eps(T))
     end
 
-    # Symbolic evaluation with Int weights and Float64 weights + bias
+    # Symbolic evaluation with Int weights + bias and Float64 weights + bias
     @variables z[1:3]
     zv = collect(z)
+    x64 = [0.3, -0.7, 1.1]
     ys_int = lb_int(zv, NP)
     @test ys_int isa Vector{Num}
     f_int = build_function(ys_int, zv...; expression = Val(false))[1]
-    x64 = [0.3, -0.7, 1.1]
     @test close_to(f_int(x64...), lb_int(x64, NP); k = 16)
+
+    ys_64 = l64(zv, NP)
+    @test ys_64 isa Vector{Num}
+    f_64 = build_function(ys_64, zv...; expression = Val(false))[1]
+    @test close_to(f_64(x64...), l64(x64, NP); k = 16)
 
     # Defensive copy: mutating caller arrays after construction leaves layer unchanged
     W_mut = [1.5 -2.5; 0.75 3.25]
@@ -349,6 +354,40 @@ end
         0, 2, Matrix{Float64}, Nothing}(ones(2, 2), nothing)
     @test_throws r"^DimensionMismatch: FixedLinear weight matrix has size \(2, 3\), expected \(2, 2\)" FixedLinear{
         2, 2, Matrix{Float64}, Nothing}(zeros(2, 3), nothing)
+
+    # Non-1-based indexing rejected on both W and b, and validation runs before copy
+    struct _ZeroBasedMatrix{T} <: AbstractMatrix{T}
+        data::Matrix{T}
+    end
+    Base.size(A::_ZeroBasedMatrix) = size(A.data)
+    Base.axes(A::_ZeroBasedMatrix) = (0:(size(A.data, 1) - 1), 0:(size(A.data, 2) - 1))
+    Base.getindex(A::_ZeroBasedMatrix, i::Int, j::Int) = A.data[i + 1, j + 1]
+
+    struct _ZeroBasedVector{T} <: AbstractVector{T}
+        data::Vector{T}
+    end
+    Base.size(v::_ZeroBasedVector) = size(v.data)
+    Base.axes(v::_ZeroBasedVector) = (0:(length(v.data) - 1),)
+    Base.getindex(v::_ZeroBasedVector, i::Int) = v.data[i + 1]
+
+    @test_throws r"^ArgumentError: offset arrays are not supported" FixedLinear(
+        _ZeroBasedMatrix([1.0 2.0; 3.0 4.0]))
+    @test_throws r"^ArgumentError: offset arrays are not supported" FixedLinear(
+        [1.0 2.0; 3.0 4.0]; b = _ZeroBasedVector([0.5, -0.5]))
+
+    struct _NoCopyMatrix{T} <: AbstractMatrix{T}
+        data::Matrix{T}
+    end
+    Base.size(A::_NoCopyMatrix) = size(A.data)
+    Base.getindex(A::_NoCopyMatrix, i::Int, j::Int) = A.data[i, j]
+    Base.copy(::_NoCopyMatrix) = error("copy must not run before validation")
+
+    @test_throws r"^ArgumentError: FixedLinear needs a nonempty weight matrix" FixedLinear(
+        _NoCopyMatrix(zeros(0, 2)))
+    @test_throws r"^DimensionMismatch: FixedLinear expects a bias vector of length 2, got 3" FixedLinear(
+        _NoCopyMatrix([1.0 2.0; 3.0 4.0]); b = [1.0, 2.0, 3.0])
+    @test_throws r"^ArgumentError: offset arrays are not supported" FixedLinear(
+        _NoCopyMatrix([1.0 2.0; 3.0 4.0]); b = _ZeroBasedVector([0.5, -0.5]))
 
     l = FixedLinear([1.5 -0.5; 0.25 2.0]; b = [0.3, -0.4])
     @test_throws r"^DimensionMismatch: FixedLinear expects an input of length 2, got 1" l(
@@ -402,6 +441,20 @@ end
     @test FixedLinear(W1) != FixedLinear(W1; b = zeros(2))
     @test FixedLinear(W1; b = b1) != FixedLinear(W1; b = [0.5, 0.5])
     @test FixedLinear(W1) != FixedLinear([1.0 -2.0; 3.0 5.0])
+
+    # NaN and -0.0 semantics for ==, isequal and hash
+    fl_nan1 = FixedLinear([NaN 1.0; 2.0 3.0]; b = [NaN, 0.5])
+    fl_nan2 = FixedLinear([NaN 1.0; 2.0 3.0]; b = [NaN, 0.5])
+    @test fl_nan1 != fl_nan2
+    @test isequal(fl_nan1, fl_nan2)
+    @test hash(fl_nan1) == hash(fl_nan2)
+    fl_pz = FixedLinear([0.0 1.0; 2.0 3.0]; b = [0.0, 1.0])
+    fl_nz_W = FixedLinear([-0.0 1.0; 2.0 3.0]; b = [0.0, 1.0])
+    fl_nz_b = FixedLinear([0.0 1.0; 2.0 3.0]; b = [-0.0, 1.0])
+    @test fl_pz == fl_nz_W
+    @test !isequal(fl_pz, fl_nz_W)
+    @test fl_pz == fl_nz_b
+    @test !isequal(fl_pz, fl_nz_b)
 end
 
 @testset "ConcatLayer: parameterless and stateful evaluation, update! and Jacobians" begin
@@ -495,28 +548,91 @@ end
         @test θ_upd.L2.W != ps.L2.W
     end
 
-    # Stateful Chain branch inside ConcatLayer
+    # Stateful Chain branch inside ConcatLayer (Float32 and Float64, nested Chain, mixed types)
     D = [-1 1]
     branch_chain = NestedSymbolicChain(FixedLinear(D), Linear(1, 2))
     cs_chain = ConcatLayer(PolynomialLayer(2, 1), branch_chain)
     @test input_dimension(cs_chain) == 2
     @test output_dimension(cs_chain) == 4
     @test parameterlength(cs_chain) == 2
-    ps_ch = initialparameters(Xoshiro(0), GlorotUniform(), cs_chain, CPU(), Float64)
-    x64 = [0.4, -0.9]
-    @test close_to(cs_chain(x64, ps_ch),
-        vcat(PolynomialLayer(2, 1)(x64, NP), branch_chain(x64, ps_ch.L2)))
-    θ_ch = deepcopy(ps_ch)
-    dθ_ch = deepcopy(ps_ch)
-    AbstractNeuralNetworks.update!(cs_chain, θ_ch, dθ_ch, 0.5)
-    @test close_to(θ_ch.L2.L2.W, ps_ch.L2.L2.W .* 1.5)
-    # Also works with a bare NamedTuple for the Chain branch in update!
-    θ_nt = (L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
-    dθ_nt = (L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
-    AbstractNeuralNetworks.update!(cs_chain, θ_nt, dθ_nt, 0.5)
-    @test close_to(θ_nt.L2.L2.W, ps_ch.L2.L2.W .* 1.5)
+    for T in (Float32, Float64)
+        ps_ch = initialparameters(Xoshiro(0), GlorotUniform(), cs_chain, CPU(), T)
+        @test ps_ch.L2.L2.W isa Matrix{T}
+        xT = T[0.4, -0.9]
+        y_ch = cs_chain(xT, ps_ch)
+        @test y_ch isa Vector{T}
+        @test isapprox(y_ch,
+            vcat(PolynomialLayer(2, 1)(xT, NP), branch_chain(xT, ps_ch.L2));
+            rtol = 8 * eps(T))
+        θ_ch = deepcopy(ps_ch)
+        dθ_ch = deepcopy(ps_ch)
+        AbstractNeuralNetworks.update!(cs_chain, θ_ch, dθ_ch, T(0.5))
+        @test isapprox(θ_ch.L2.L2.W, ps_ch.L2.L2.W .* T(1.5); rtol = 8 * eps(T))
+        # Bare NamedTuple for the Chain branch in update!
+        θ_nt = (
+            L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
+        dθ_nt = (
+            L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
+        AbstractNeuralNetworks.update!(cs_chain, θ_nt, dθ_nt, T(0.5))
+        @test isapprox(θ_nt.L2.L2.W, ps_ch.L2.L2.W .* T(1.5); rtol = 8 * eps(T))
+        # Mixed NetworkParameters and NamedTuple for Chain branch in update!
+        θ_mix1 = deepcopy(ps_ch)
+        AbstractNeuralNetworks.update!(cs_chain, θ_mix1, dθ_nt, T(0.5))
+        @test isapprox(θ_mix1.L2.L2.W, ps_ch.L2.L2.W .* T(1.5); rtol = 8 * eps(T))
+        θ_mix2 = (
+            L1 = NamedTuple(), L2 = (L1 = NamedTuple(), L2 = (W = copy(ps_ch.L2.L2.W),)))
+        AbstractNeuralNetworks.update!(cs_chain, θ_mix2, deepcopy(ps_ch), T(0.5))
+        @test isapprox(θ_mix2.L2.L2.W, ps_ch.L2.L2.W .* T(1.5); rtol = 8 * eps(T))
+        # Reordered keys inside Chain branch in update!
+        θ_reord = deepcopy(ps_ch)
+        dθ_reord = (
+            L2 = (L2 = (W = copy(ps_ch.L2.L2.W),), L1 = NamedTuple()), L1 = NamedTuple())
+        AbstractNeuralNetworks.update!(cs_chain, θ_reord, dθ_reord, T(0.5))
+        @test isapprox(θ_reord.L2.L2.W, ps_ch.L2.L2.W .* T(1.5); rtol = 8 * eps(T))
+    end
 
-    # Nested ConcatLayer and MaskedAffine with all-false mask (0 params but non-empty NamedTuple)
+    # Nested Chain inside ConcatLayer update! (with bare NamedTuple and NetworkParameters)
+    cs_nested_chain = ConcatLayer(PolynomialLayer(2, 1), Chain(Chain(Linear(2, 2))))
+    for T in (Float32, Float64)
+        ps_nc = initialparameters(Xoshiro(0), GlorotUniform(), cs_nested_chain, CPU(), T)
+        @test ps_nc.L2.L1.L1.W isa Matrix{T}
+        θ_nc_nt = (L1 = NamedTuple(), L2 = (L1 = (L1 = (W = copy(ps_nc.L2.L1.L1.W),),),))
+        dθ_nc_nt = (L1 = NamedTuple(), L2 = (L1 = (L1 = (W = fill(T(2.0), 2, 2),),),))
+        AbstractNeuralNetworks.update!(cs_nested_chain, θ_nc_nt, dθ_nc_nt, T(0.5))
+        @test isapprox(θ_nc_nt.L2.L1.L1.W, ps_nc.L2.L1.L1.W .+ T(1.0); rtol = 8 * eps(T))
+        θ_nc_np = deepcopy(ps_nc)
+        AbstractNeuralNetworks.update!(cs_nested_chain, θ_nc_np, dθ_nc_nt, T(0.5))
+        @test isapprox(θ_nc_np.L2.L1.L1.W, ps_nc.L2.L1.L1.W .+ T(1.0); rtol = 8 * eps(T))
+    end
+
+    # Reordered NamedTuple keys match by key name in both evaluation and update!
+    cs_two = ConcatLayer(Linear(2, 2), Linear(2, 2))
+    for T in (Float32, Float64)
+        W1 = T[1.0 0.0; 0.0 2.0]
+        W2 = T[3.0 0.0; 0.0 4.0]
+        xT = T[1.0, 1.0]
+        ps_ord = (L1 = (W = copy(W1),), L2 = (W = copy(W2),))
+        ps_swap = (L2 = (W = copy(W2),), L1 = (W = copy(W1),))
+        @test cs_two(xT, ps_swap) == cs_two(xT, ps_ord)
+        @test cs_two(xT, ps_swap) == T[1.0, 2.0, 3.0, 4.0]
+
+        θ_ord = (L1 = (W = copy(W1),), L2 = (W = copy(W2),))
+        dθ_swap = (L2 = (W = fill(T(10.0), 2, 2),), L1 = (W = fill(T(1.0), 2, 2),))
+        AbstractNeuralNetworks.update!(cs_two, θ_ord, dθ_swap, one(T))
+        @test θ_ord.L1.W == W1 .+ one(T)
+        @test θ_ord.L2.W == W2 .+ T(10.0)
+
+        θ_swap = (L2 = (W = copy(W2),), L1 = (W = copy(W1),))
+        dθ_ord = (L1 = (W = fill(T(1.0), 2, 2),), L2 = (W = fill(T(10.0), 2, 2),))
+        AbstractNeuralNetworks.update!(cs_two, θ_swap, dθ_ord, one(T))
+        @test θ_swap.L1.W == W1 .+ one(T)
+        @test θ_swap.L2.W == W2 .+ T(10.0)
+    end
+    # Mixed parameterless + stateful with reordered keys
+    ps_cs64 = initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float64)
+    @test cs([0.3, -0.7], (L2 = ps_cs64.L2, L1 = ps_cs64.L1)) == cs([0.3, -0.7], ps_cs64)
+
+    # Nested ConcatLayer and zero-parameter keyed branches (MaskedAffine all-false, Linear(2, 0))
     c_nested = ConcatLayer(ConcatLayer(PolynomialLayer(2, 1), FixedLinear([-1 1])),
         DictionaryLayer(2, (sin, cos)))
     @test input_dimension(c_nested) == 2 && output_dimension(c_nested) == 5
@@ -524,12 +640,47 @@ end
     @test initialparameters(Xoshiro(0), GlorotUniform(), c_nested, CPU(), Float32) ===
           NamedTuple()
     @test (@inferred c_nested(Float32[0.3, -0.7], NP)) isa Vector{Float32}
+    @test AbstractNeuralNetworks.update!(c_nested, NP, NP, 0.5) === nothing
+
+    # Valid nested Chain inside ConcatLayer
+    c_nested_ch = ConcatLayer(Chain(Chain(PolynomialLayer(2, 1))))
+    @test input_dimension(c_nested_ch) == 2 && output_dimension(c_nested_ch) == 2
+    @test parameterlength(c_nested_ch) == 0
+    @test initialparameters(Xoshiro(0), GlorotUniform(), c_nested_ch, CPU(), Float32) ===
+          NamedTuple()
+    @test c_nested_ch(Float32[0.3, -0.7], NP) == Float32[0.3, -0.7]
 
     c_zero_mask = ConcatLayer(PolynomialLayer(2, 1),
         MaskedAffine(falses(2, 2); use_bias = false))
-    ps_zm = initialparameters(Xoshiro(0), GlorotUniform(), c_zero_mask, CPU(), Float64)
-    @test keys(ps_zm) == (:L1, :L2)
-    @test close_to(c_zero_mask([0.3, -0.7], ps_zm), [0.3, -0.7, 0.0, 0.0])
+    c_lin0 = ConcatLayer(PolynomialLayer(2, 1), Linear(2, 0))
+    c_ch_zm = ConcatLayer(
+        PolynomialLayer(2, 1), Chain(MaskedAffine(falses(2, 2); use_bias = false)))
+    for T in (Float32, Float64)
+        xT = T[0.3, -0.7]
+        ps_zm = initialparameters(Xoshiro(0), GlorotUniform(), c_zero_mask, CPU(), T)
+        @test keys(ps_zm) == (:L1, :L2)
+        @test ps_zm.L2.w isa Vector{T}
+        y_zm = c_zero_mask(xT, ps_zm)
+        @test y_zm isa Vector{T}
+        @test isapprox(y_zm, T[0.3, -0.7, 0.0, 0.0]; rtol = 8 * eps(T))
+        @test AbstractNeuralNetworks.update!(c_zero_mask, deepcopy(ps_zm), ps_zm, T(0.5)) ===
+              nothing
+
+        ps_l0 = initialparameters(Xoshiro(0), GlorotUniform(), c_lin0, CPU(), T)
+        @test keys(ps_l0) == (:L1, :L2)
+        @test ps_l0.L2.W isa Matrix{T}
+        y_l0 = c_lin0(xT, ps_l0)
+        @test y_l0 isa Vector{T}
+        @test isapprox(y_l0, T[0.3, -0.7]; rtol = 8 * eps(T))
+        @test AbstractNeuralNetworks.update!(c_lin0, deepcopy(ps_l0), ps_l0, T(0.5)) ===
+              nothing
+
+        ps_cz = initialparameters(Xoshiro(0), GlorotUniform(), c_ch_zm, CPU(), T)
+        @test keys(ps_cz) == (:L1, :L2)
+        y_cz = c_ch_zm(xT, ps_cz)
+        @test y_cz isa Vector{T}
+        @test isapprox(y_cz, T[0.3, -0.7, 0.0, 0.0]; rtol = 8 * eps(T))
+    end
 
     # Type stability of ConcatLayer evaluation and initialparameters
     @test (@inferred c(Float32[0.3, -0.7], NP)) isa Vector{Float32}
@@ -560,8 +711,23 @@ end
     @test_throws r"^ArgumentError: ConcatLayer branch 1 is an empty Chain" ConcatLayer(Chain())
     @test_throws r"^ArgumentError: ConcatLayer branch 2 is an empty Chain" ConcatLayer(
         PolynomialLayer(2, 1), Chain())
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an empty Chain" ConcatLayer(
+        Chain(Chain()))
+    @test_throws r"^ArgumentError: ConcatLayer branch 2 contains an empty Chain" ConcatLayer(
+        PolynomialLayer(2, 1), Chain(Chain()))
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an empty Chain" ConcatLayer(
+        Chain(PolynomialLayer(2, 1), Chain()))
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an empty Chain" ConcatLayer(
+        Chain(Chain(Chain())))
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an invalid layer of type Int64" ConcatLayer(
+        Chain(42))
     @test_throws r"^DimensionMismatch: ConcatLayer: branch 1 has input dimension 2, branch 2 has input dimension 3" ConcatLayer(
         PolynomialLayer(2, 1), PolynomialLayer(3, 1))
+
+    # Checked Int addition on summed output dimensions
+    struct _HugeOutLayer <: AbstractNeuralNetworks.AbstractExplicitLayer{2, typemax(Int)} end
+    @test_throws r"^OverflowError: .* overflowed for type Int" ConcatLayer(
+        _HugeOutLayer(), PolynomialLayer(2, 1))
 
     c = ConcatLayer(PolynomialLayer(2, 2), DictionaryLayer(2, (sin, cos)))
     @test_throws r"^DimensionMismatch: ConcatLayer expects an input of length 2, got 1" c(
@@ -570,15 +736,50 @@ end
         [0.3, 0.4, 0.5], NP)
 
     cs = ConcatLayer(PolynomialLayer(2, 1), Linear(2, 2))
-    @test_throws r"^ArgumentError: ConcatLayer with 4 parameters cannot be evaluated with empty parameters" cs(
+    ps_cs = initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float64)
+    @test_throws r"^ArgumentError: ConcatLayer has branches that require parameter keys and cannot be evaluated with empty parameters" cs(
         [0.3, -0.7], NP)
-    @test_throws r"^ArgumentError: ConcatLayer expects 2 branch parameter entries, got 1" cs(
+    @test_throws r"^ArgumentError: ConcatLayer expects branch parameter keys \(:L1, :L2\), got \(:L1,\)" cs(
         [0.3, -0.7], (L1 = NP,))
-    @test_throws r"^ArgumentError: ConcatLayer update! expects 2 branch parameter entries, got 0" AbstractNeuralNetworks.update!(
+    @test_throws r"^ArgumentError: ConcatLayer expects branch parameter keys \(:L1, :L2\), got \(:L1, :L2, :L3\)" cs(
+        [0.3, -0.7], (L1 = NP, L2 = ps_cs.L2, L3 = NP))
+    @test_throws r"^ArgumentError: ConcatLayer expects branch parameter keys \(:L1, :L2\), got \(:foo, :bar\)" cs(
+        [0.3, -0.7], (foo = NP, bar = ps_cs.L2))
+    @test_throws r"^ArgumentError: ConcatLayer has branches that require parameter keys and cannot run update! with empty parameters" AbstractNeuralNetworks.update!(
         cs, NP, NP, 0.5)
-    @test_throws r"^ArgumentError: ConcatLayer update! expects 2 branch gradient entries, got 1" AbstractNeuralNetworks.update!(
-        cs, initialparameters(Xoshiro(0), GlorotUniform(), cs, CPU(), Float64), (L1 = NP,),
-        0.5)
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch parameter keys \(:L1, :L2\), got \(\)" AbstractNeuralNetworks.update!(
+        cs, NP, ps_cs, 0.5)
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch gradient keys \(:L1, :L2\), got \(:L1,\)" AbstractNeuralNetworks.update!(
+        cs, ps_cs, (L1 = NP,), 0.5)
+    θ_guard = deepcopy(ps_cs)
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch gradient keys \(:L1, :L2\), got \(:foo, :bar\)" AbstractNeuralNetworks.update!(
+        cs, θ_guard, (foo = NP, bar = ps_cs.L2), 0.5)
+    @test θ_guard == ps_cs
+    @test_throws r"^ArgumentError: ConcatLayer expects update! branch parameter keys \(:L1, :L2\), got \(:foo, :bar\)" AbstractNeuralNetworks.update!(
+        cs, (foo = NP, bar = deepcopy(ps_cs.L2)), (baz = NP, qux = ps_cs.L2), 0.5)
+
+    # Zero-parameter branches that still require parameter keys reject empty NamedTuple()
+    for layer_keyed0 in (
+        ConcatLayer(PolynomialLayer(2, 1), MaskedAffine(falses(2, 2); use_bias = false)),
+        ConcatLayer(PolynomialLayer(2, 1), Linear(2, 0)),
+        ConcatLayer(Linear(2, 0)),
+        ConcatLayer(
+        PolynomialLayer(2, 1), Chain(MaskedAffine(falses(2, 2); use_bias = false))),
+        ConcatLayer(ConcatLayer(PolynomialLayer(2, 1), Linear(2, 0)))
+    )
+        @test parameterlength(layer_keyed0) == 0
+        @test_throws r"^ArgumentError: ConcatLayer has branches that require parameter keys and cannot be evaluated with empty parameters" layer_keyed0(
+            [0.3, -0.7], NP)
+        @test_throws r"^ArgumentError: ConcatLayer has branches that require parameter keys and cannot run update! with empty parameters" AbstractNeuralNetworks.update!(
+            layer_keyed0, NP, NP, 0.5)
+    end
+
+    # Wrong keys inside a Chain branch in update! throw ArgumentError
+    cs_ch = ConcatLayer(PolynomialLayer(2, 1), Chain(Linear(2, 2)))
+    ps_csch = initialparameters(Xoshiro(0), GlorotUniform(), cs_ch, CPU(), Float64)
+    @test_throws r"^ArgumentError: ConcatLayer expects update! Chain gradient keys \(:L1,\), got \(:bad,\)" AbstractNeuralNetworks.update!(
+        cs_ch, deepcopy(ps_csch), (L1 = NP, L2 = (bad = ps_csch.L2.L1,)), 0.5)
+
     @test_throws r"^DimensionMismatch: ConcatLayer type parameters \(2, 99\) do not match branch dimensions \(2, 7\)" ConcatLayer{
         2, 99,
         Tuple{
@@ -607,6 +808,17 @@ end
     @test ch1 == ch2
     @test isequal(ch1, ch2)
     @test hash(ch1) == hash(ch2)
+
+    # NaN and -0.0 semantics for ConcatLayer ==, isequal and hash
+    cnan1 = ConcatLayer(FixedLinear([NaN 1.0]), PolynomialLayer(2, 1))
+    cnan2 = ConcatLayer(FixedLinear([NaN 1.0]), PolynomialLayer(2, 1))
+    @test cnan1 != cnan2
+    @test isequal(cnan1, cnan2)
+    @test hash(cnan1) == hash(cnan2)
+    cpz = ConcatLayer(FixedLinear([0.0 1.0]), PolynomialLayer(2, 1))
+    cnz = ConcatLayer(FixedLinear([-0.0 1.0]), PolynomialLayer(2, 1))
+    @test cpz == cnz
+    @test !isequal(cpz, cnz)
 end
 
 @testset "Equality and hash of the new layers" begin

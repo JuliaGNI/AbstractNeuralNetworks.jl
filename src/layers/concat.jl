@@ -6,15 +6,20 @@ same input vector ``x \in \mathbb{R}^M`` and concatenates their outputs in order
 length ``N = \sum_k \mathrm{output\_dimension}(\mathrm{layers}_k)``, promoting element types across
 branches.
 
-Every branch must share the same input dimension `M` and no branch may be an empty [`Chain`](@ref).
-The constructor throws an `ArgumentError` for zero branches or an empty `Chain` branch, and a
-`DimensionMismatch` when two branches disagree on `input_dimension`; the layer throws a
-`DimensionMismatch` for an input whose length is not `M`.
+Every branch must share the same input dimension `M` and no branch may be or contain an empty
+[`Chain`](@ref). The constructor throws an `ArgumentError` for zero branches or an empty `Chain`
+(including a nested one), and a `DimensionMismatch` when two branches disagree on
+`input_dimension`; the layer throws a `DimensionMismatch` for an input whose length is not `M`.
 
-When every branch is parameterless, `parameterlength` returns `0`,
-[`initialparameters`](@ref) returns `NamedTuple()`, and `update!` is a no-op returning `nothing`.
-When at least one branch carries parameters, [`initialparameters`](@ref) returns a `NamedTuple`
-keyed `:L1, :L2, …` holding each branch's parameters, and `update!` updates every branch in place.
+`parameterlength` returns the sum of branch parameter counts. When every branch has no parameter
+keys (`PolynomialLayer`, `ProductLayer`, `DictionaryLayer`, `FixedLinear`, or a `Chain` or
+`ConcatLayer` built only from them), [`initialparameters`](@ref) returns `NamedTuple()`, the layer
+accepts `NamedTuple()` at evaluation, and `update!` with empty `NamedTuple()` arguments is a no-op
+returning `nothing`. Otherwise — including branches with zero-length parameter arrays such as
+`Linear(2, 0)` or `MaskedAffine(falses(2, 2); use_bias = false)` — [`initialparameters`](@ref)
+returns a `NamedTuple` keyed `:L1, :L2, …` holding each branch's parameters, evaluation and
+`update!` match branches by those keys and throw an `ArgumentError` on empty, missing, or unknown
+keys, and `update!` updates every branch in place.
 
 # Examples
 
@@ -37,15 +42,40 @@ struct ConcatLayer{M, N, LT <: Tuple} <: AbstractExplicitLayer{M, N}
             "ConcatLayer type parameters ($M, $N) do not match branch dimensions ($m, $n)"))
         return new{M, N, LT}(layers)
     end
+
+    function ConcatLayer(layers::Union{AbstractLayer, Chain}...)
+        m, n = _concat_dims(layers)
+        return new{m, n, typeof(layers)}(layers)
+    end
+end
+
+function _validate_chain_branch(c::Chain, k::Int, nested::Bool)
+    ls = layers(c)
+    if isempty(ls)
+        msg = nested ? "ConcatLayer branch $k contains an empty Chain" :
+              "ConcatLayer branch $k is an empty Chain"
+        throw(ArgumentError(msg))
+    end
+    for sub in ls
+        if sub isa Chain
+            _validate_chain_branch(sub, k, true)
+        elseif !(sub isa AbstractLayer)
+            throw(ArgumentError(
+                "ConcatLayer branch $k contains an invalid layer of type $(typeof(sub))"))
+        end
+    end
+    return nothing
 end
 
 function _concat_dims(ls::Tuple)
     isempty(ls) && throw(ArgumentError("ConcatLayer needs at least one layer"))
     for (k, l) in enumerate(ls)
-        l isa Union{AbstractLayer, Chain} || throw(ArgumentError(
-            "ConcatLayer branch $k must be an AbstractLayer or Chain, got $(typeof(l))"))
-        l isa Chain && isempty(layers(l)) &&
-            throw(ArgumentError("ConcatLayer branch $k is an empty Chain"))
+        if l isa Chain
+            _validate_chain_branch(l, k, false)
+        elseif !(l isa AbstractLayer)
+            throw(ArgumentError(
+                "ConcatLayer branch $k must be an AbstractLayer or Chain, got $(typeof(l))"))
+        end
     end
     m = Int(input_dimension(ls[1]))
     for k in 2:length(ls)
@@ -53,13 +83,11 @@ function _concat_dims(ls::Tuple)
         mk == m || throw(DimensionMismatch(
             "ConcatLayer: branch 1 has input dimension $m, branch $k has input dimension $mk"))
     end
-    n = sum(l -> Int(output_dimension(l)), ls)
+    n = 0
+    for l in ls
+        n = Base.Checked.checked_add(n, Int(output_dimension(l)))
+    end
     return (m, n)
-end
-
-function ConcatLayer(layers::Union{AbstractLayer, Chain}...)
-    m, n = _concat_dims(layers)
-    return ConcatLayer{m, n, typeof(layers)}(layers)
 end
 
 @inline layers(c::ConcatLayer) = c.layers
@@ -67,25 +95,42 @@ end
 @generated _branchkeys(::ConcatLayer{M, N, LT}) where {M, N, LT} = ntuple(
     i -> Symbol("L", i), fieldcount(LT))
 
+@generated _branchkeys_val(::ConcatLayer{M, N, LT}) where {M, N, LT} = :(Val{$(ntuple(
+    i -> Symbol("L", i), fieldcount(LT)))}())
+
+@generated _layerkeys_val(::Chain{LT}) where {LT} = :(Val{$(ntuple(
+    i -> Symbol("L", i), fieldcount(LT)))}())
+
 _empty_params(::AbstractLayer) = NamedTuple()
 _empty_params(c::Chain) = NamedTuple{_layerkeys(c)}(map(_empty_params, layers(c)))
 
-_has_no_params(p::NamedTuple) = all(_has_no_params, values(p))
-_has_no_params(p::NetworkParameters) = _has_no_params(params(p))
-_has_no_params(::Any) = false
+function _has_empty_params(::Union{
+        PolynomialLayer, ProductLayer, DictionaryLayer, FixedLinear})
+    true
+end
+_has_empty_params(::Union{Dense, MaskedAffine}) = false
+_has_empty_params(c::Chain) = all(_has_empty_params, layers(c))
+_has_empty_params(c::ConcatLayer) = all(_has_empty_params, layers(c))
+_has_empty_params(::AbstractLayer) = false
+
+function _extract_named_tuple(::Val{KS}, ps::NamedTuple{PK},
+        role::AbstractString) where {KS, PK}
+    if length(PK) != length(KS) || !all(k -> k in PK, KS)
+        throw(ArgumentError(
+            "ConcatLayer expects $role keys $KS, got $PK"))
+    end
+    return values(NamedTuple{KS}(ps))
+end
 
 function (layer::ConcatLayer{M})(x::AbstractVector, ps::NamedTuple) where {M}
     length(x) == M || throw(DimensionMismatch(
         "ConcatLayer expects an input of length $M, got $(length(x))"))
     bps = if isempty(ps)
-        nparams = parameterlength(layer)
-        nparams == 0 || throw(ArgumentError(
-            "ConcatLayer with $nparams parameters cannot be evaluated with empty parameters"))
+        _has_empty_params(layer) || throw(ArgumentError(
+            "ConcatLayer has branches that require parameter keys and cannot be evaluated with empty parameters"))
         map(_empty_params, layer.layers)
     else
-        length(ps) == length(layer.layers) || throw(ArgumentError(
-            "ConcatLayer expects $(length(layer.layers)) branch parameter entries, got $(length(ps))"))
-        values(ps)
+        _extract_named_tuple(_branchkeys_val(layer), ps, "branch parameter")
     end
     ys = map((l, p) -> l(x, p), layer.layers, bps)
     return vcat(ys...)
@@ -93,32 +138,45 @@ end
 
 function initialparameters(rng::AbstractRNG, init::Initializer, layer::ConcatLayer,
         backend::NeuralNetworkBackend, ::Type{T}; kwargs...) where {T}
+    _has_empty_params(layer) && return NamedTuple()
     vals = map(l -> initialparameters(rng, init, l, backend, T; kwargs...), layer.layers)
-    all(_has_no_params, vals) && return NamedTuple()
     return NamedTuple{_branchkeys(layer)}(vals)
 end
 
 parameterlength(layer::ConcatLayer) = sum(parameterlength, layer.layers)
 
+_unwrap_branch_params(p::NetworkParameters) = params(p)
+_unwrap_branch_params(p::NamedTuple) = p
+
+@generated function _update_branches!(
+        ls::Tuple, bθs::Tuple, bdθs::Tuple, η::AbstractFloat)
+    K = fieldcount(ls)
+    calls = [:(_update_branch!(ls[$i], bθs[$i], bdθs[$i], η)) for i in 1:K]
+    push!(calls, :(return nothing))
+    return Expr(:block, calls...)
+end
+
 _update_branch!(l::AbstractLayer, θ, dθ, η::AbstractFloat) = update!(l, θ, dθ, η)
 function _update_branch!(
-        c::Chain, θ::NetworkParameters, dθ::NetworkParameters, η::AbstractFloat)
-    return update!(c, θ, dθ, η)
-end
-function _update_branch!(c::Chain, θ::NamedTuple, dθ::NamedTuple, η::AbstractFloat)
-    return update!(c, values(θ), values(dθ), η)
+        c::Chain, θ::Union{NetworkParameters, NamedTuple},
+        dθ::Union{NetworkParameters, NamedTuple}, η::AbstractFloat)
+    ks = _layerkeys_val(c)
+    bθs = _extract_named_tuple(ks, _unwrap_branch_params(θ), "update! Chain parameter")
+    bdθs = _extract_named_tuple(ks, _unwrap_branch_params(dθ), "update! Chain gradient")
+    _update_branches!(layers(c), bθs, bdθs, η)
+    return nothing
 end
 
 function update!(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple, η::AbstractFloat)
-    if isempty(θ) && isempty(dθ) && parameterlength(layer) == 0
-        return nothing
+    if isempty(θ) && isempty(dθ)
+        _has_empty_params(layer) && return nothing
+        throw(ArgumentError(
+            "ConcatLayer has branches that require parameter keys and cannot run update! with empty parameters"))
     end
-    length(θ) == length(layer.layers) || throw(ArgumentError(
-        "ConcatLayer update! expects $(length(layer.layers)) branch parameter entries, got $(length(θ))"))
-    length(dθ) == length(layer.layers) || throw(ArgumentError(
-        "ConcatLayer update! expects $(length(layer.layers)) branch gradient entries, got $(length(dθ))"))
-    foreach((l, bθ, bdθ) -> _update_branch!(l, bθ, bdθ, η),
-        layer.layers, values(θ), values(dθ))
+    ks = _branchkeys_val(layer)
+    bθs = _extract_named_tuple(ks, θ, "update! branch parameter")
+    bdθs = _extract_named_tuple(ks, dθ, "update! branch gradient")
+    _update_branches!(layer.layers, bθs, bdθs, η)
     return nothing
 end
 
