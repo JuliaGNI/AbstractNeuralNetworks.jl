@@ -7,10 +7,10 @@ A layer without trainable parameters that applies a fixed linear or affine map
 
 The layer copies `W` (and `b` when given) at construction and preserves their element types so
 that integer weights such as a finite-difference matrix `[-1 1]` keep `Float32` inputs in
-`Vector{Float32}` without promoting to `Float64`. Evaluation computes `W * x` (plus `b`) in
-standard matrix-vector arithmetic, so `NaN` and `±Inf` entries in `x` propagate deterministically
-through every column of `W` under IEEE rules (including exact zero entries, where `0 * NaN` and
-`0 * Inf` yield `NaN`).
+`Vector{Float32}` without promoting to `Float64`. Evaluation computes `W * x` (plus `b`) using
+the stored matrix type's multiplication rules: for dense matrices, `NaN` and `±Inf` entries in `x`
+propagate across every row under IEEE arithmetic (including exact zero entries, where `0 * NaN`
+and `0 * Inf` yield `NaN`), whereas structured or sparse matrices may skip implicit zero entries.
 
 The constructor throws an `ArgumentError` for an empty `W` and a `DimensionMismatch` when `b`
 does not have length `N`; the layer throws a `DimensionMismatch` for an input whose length is
@@ -39,7 +39,17 @@ struct FixedLinear{M, N, WT <: AbstractMatrix, BT <: Union{Nothing, AbstractVect
             b::BT) where {
             M, N, WT <: AbstractMatrix, BT <: Union{Nothing, AbstractVector}}
         _check_fixed_linear_args(M, N, W, b)
-        return new{M, N, WT, BT}(W, b)
+        W_copy = copy(W)
+        b_copy = b === nothing ? nothing : copy(b)
+        return new{M, N, WT, BT}(W_copy, b_copy)
+    end
+
+    function FixedLinear(W::AbstractMatrix; b::Union{Nothing, AbstractVector} = nothing)
+        n, m = size(W)
+        _check_fixed_linear_args(m, n, W, b)
+        W_copy = copy(W)
+        b_copy = b === nothing ? nothing : copy(b)
+        return new{m, n, typeof(W_copy), typeof(b_copy)}(W_copy, b_copy)
     end
 end
 
@@ -58,14 +68,6 @@ function _check_fixed_linear_args(
             "FixedLinear expects a bias vector of length $N, got $(length(b))"))
     end
     return nothing
-end
-
-function FixedLinear(W::AbstractMatrix; b::Union{Nothing, AbstractVector} = nothing)
-    n, m = size(W)
-    _check_fixed_linear_args(m, n, W, b)
-    W_copy = copy(W)
-    b_copy = b === nothing ? nothing : copy(b)
-    return FixedLinear{m, n, typeof(W_copy), typeof(b_copy)}(W_copy, b_copy)
 end
 
 function (layer::FixedLinear{M})(x::AbstractVector, ps::NamedTuple) where {M}

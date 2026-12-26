@@ -1,5 +1,6 @@
 using AbstractNeuralNetworks
 using ForwardDiff
+using LinearAlgebra: Diagonal
 using NeuralNetworkParameters: parameterlayout, flatten, unflatten
 using Random
 using Symbolics
@@ -318,10 +319,14 @@ end
     W_mut = [1.5 -2.5; 0.75 3.25]
     b_mut = [0.5, -1.5]
     l_copy = FixedLinear(W_mut; b = b_mut)
+    l_copy_explicit = FixedLinear{2, 2, Matrix{Float64}, Vector{Float64}}(W_mut, b_mut)
     expected = W_mut * [0.4, -0.6] + b_mut
+    h_explicit = hash(l_copy_explicit)
     W_mut .= 99.0
     b_mut .= -99.0
     @test close_to(l_copy([0.4, -0.6], NP), expected)
+    @test close_to(l_copy_explicit([0.4, -0.6], NP), expected)
+    @test hash(l_copy_explicit) == h_explicit
 
     # Works with views and transposed matrices
     A = [1.0 2.0 3.0; 4.0 5.0 6.0]
@@ -416,7 +421,7 @@ end
         end
     end
 
-    # Deterministic NaN / Inf propagation including a zero column of W (standard W * x IEEE rules)
+    # Dense NaN / Inf propagation including a zero column of W (standard dense W * x IEEE rules)
     W_zero_col = [1.5 0.0; -2.0 0.0]
     l_zc = FixedLinear(W_zero_col)
     y_nan = l_zc([0.5, NaN], NP)
@@ -427,6 +432,12 @@ end
     @test y_neg_inf == [-Inf, Inf]
     y_pos_inf = l_zc([Inf, 0.5], NP)
     @test y_pos_inf == [Inf, -Inf]
+
+    # Structured matrix follows its own multiplication rules (skips implicit zeros)
+    D_struct = Diagonal([1.0, 1.0])
+    l_diag = FixedLinear(D_struct)
+    @test isequal(l_diag([1.0, NaN], NP), D_struct * [1.0, NaN])
+    @test isequal(l_diag([1.0, NaN], NP), [1.0, NaN])
 
     # Equality, isequal and hash
     W1 = [1.0 -2.0; 3.0 4.0]
@@ -742,12 +753,15 @@ end
         Chain(PolynomialLayer(2, 1), Chain()))
     @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an empty Chain" ConcatLayer(
         Chain(Chain(Chain())))
-    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an invalid layer of type Int64" ConcatLayer(
+    @test_throws r"^ArgumentError: ConcatLayer branch 1 contains an invalid layer of type Int(?:32|64)" ConcatLayer(
         Chain(42))
     @test_throws r"^DimensionMismatch: ConcatLayer: branch 1 has input dimension 2, branch 2 has input dimension 3" ConcatLayer(
         PolynomialLayer(2, 1), PolynomialLayer(3, 1))
 
-    # Checked Int addition on summed output dimensions
+    # Negative output_dimension and checked Int addition on summed output dimensions
+    struct _NegOutLayer <: AbstractNeuralNetworks.AbstractExplicitLayer{2, -1} end
+    @test_throws r"^ArgumentError: ConcatLayer branch 2 has negative output dimension -1" ConcatLayer(
+        PolynomialLayer(2, 1), _NegOutLayer())
     struct _HugeOutLayer <: AbstractNeuralNetworks.AbstractExplicitLayer{2, typemax(Int)} end
     @test_throws r"^OverflowError: .* overflowed for type Int" ConcatLayer(
         _HugeOutLayer(), PolynomialLayer(2, 1))
@@ -804,6 +818,7 @@ end
         cs_ch, deepcopy(ps_csch), (L1 = NP, L2 = (bad = ps_csch.L2.L1,)), 0.5)
 
     # Atomic validation before mutation in ConcatLayer update! (stateful earlier branch untouched)
+    struct _CustomLeafLayer <: AbstractNeuralNetworks.AbstractExplicitLayer{2, 2} end
     for T in (Float32, Float64)
         cs_s_ch = ConcatLayer(Linear(2, 2), Chain(Linear(2, 2)))
         ps_s_ch = initialparameters(Xoshiro(0), GlorotUniform(), cs_s_ch, CPU(), T)
@@ -883,6 +898,83 @@ end
         @test_throws r"^ArgumentError: ConcatLayer expects update! branch gradient keys \(:L1, :L2\), got \(\)" AbstractNeuralNetworks.update!(
             cs_s_kl, θ_s_kl_rev, dθ_s_kl_rev, one(T))
         @test θ_s_kl_rev.L1.W == W1_atom
+
+        # Leaf key validation runs before mutating any earlier branch
+        cs_two_lin = ConcatLayer(Linear(2, 2), Linear(2, 2))
+        θ_leaf_grad = (L1 = (W = copy(W1_atom),), L2 = (W = copy(W1_atom),))
+        dθ_leaf_missing = (L1 = (W = fill(T(100), 2, 2),), L2 = NP)
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf gradient keys \(:W,\), got \(\)" AbstractNeuralNetworks.update!(
+            cs_two_lin, θ_leaf_grad, dθ_leaf_missing, one(T))
+        @test θ_leaf_grad.L1.W == W1_atom
+
+        θ_leaf_missing = (L1 = (W = copy(W1_atom),), L2 = NP)
+        dθ_leaf_valid = (L1 = (W = fill(T(100), 2, 2),), L2 = (W = fill(T(1), 2, 2),))
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf parameter keys \(:W,\), got \(\)" AbstractNeuralNetworks.update!(
+            cs_two_lin, θ_leaf_missing, dθ_leaf_valid, one(T))
+        @test θ_leaf_missing.L1.W == W1_atom
+
+        θ_leaf_non_nt = (L1 = (W = copy(W1_atom),), L2 = copy(W1_atom))
+        @test_throws r"^ArgumentError: ConcatLayer expects NamedTuple parameters and gradients in update!" AbstractNeuralNetworks.update!(
+            cs_two_lin, θ_leaf_non_nt, dθ_leaf_valid, one(T))
+        @test θ_leaf_non_nt.L1.W == W1_atom
+
+        θ_leaf_valid = (L1 = (W = copy(W1_atom),), L2 = (W = copy(W1_atom),))
+        dθ_leaf_non_nt = (L1 = (W = fill(T(100), 2, 2),), L2 = fill(T(1), 2, 2))
+        @test_throws r"^ArgumentError: ConcatLayer expects NamedTuple parameters and gradients in update!" AbstractNeuralNetworks.update!(
+            cs_two_lin, θ_leaf_valid, dθ_leaf_non_nt, one(T))
+        @test θ_leaf_valid.L1.W == W1_atom
+
+        # Affine and MaskedAffine leaf gradient validation (missing :b) and reordered leaf keys
+        cs_aff = ConcatLayer(Linear(2, 2), Affine(2, 2))
+        ps_aff = initialparameters(Xoshiro(0), GlorotUniform(), cs_aff, CPU(), T)
+        θ_aff = deepcopy(ps_aff)
+        dθ_aff_bad = (L1 = (W = fill(T(100), 2, 2),), L2 = (W = fill(T(1), 2, 2),))
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf gradient keys \(:W, :b\), got \(:W,\)" AbstractNeuralNetworks.update!(
+            cs_aff, θ_aff, dθ_aff_bad, one(T))
+        @test θ_aff.L1.W == ps_aff.L1.W
+        dθ_aff_reord = (
+            L1 = (W = fill(T(2), 2, 2),),
+            L2 = (b = fill(T(3), 2), W = fill(T(4), 2, 2)))
+        AbstractNeuralNetworks.update!(cs_aff, θ_aff, dθ_aff_reord, T(0.5))
+        @test isapprox(θ_aff.L1.W, ps_aff.L1.W .+ one(T); rtol = 8 * eps(T))
+        @test isapprox(θ_aff.L2.W, ps_aff.L2.W .+ T(2); rtol = 8 * eps(T))
+        @test isapprox(θ_aff.L2.b, ps_aff.L2.b .+ T(1.5); rtol = 8 * eps(T))
+
+        cs_ma = ConcatLayer(Linear(2, 2), MaskedAffine(trues(2, 2)))
+        ps_ma = initialparameters(Xoshiro(0), GlorotUniform(), cs_ma, CPU(), T)
+        θ_ma = deepcopy(ps_ma)
+        dθ_ma_bad = (L1 = (W = fill(T(100), 2, 2),), L2 = (w = fill(T(1), 4),))
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf gradient keys \(:w, :b\), got \(:w,\)" AbstractNeuralNetworks.update!(
+            cs_ma, θ_ma, dθ_ma_bad, one(T))
+        @test θ_ma.L1.W == ps_ma.L1.W
+
+        # Leaf mismatch inside a Chain branch and non-NamedTuple Chain branch
+        θ_s_ch_leaf = deepcopy(ps_s_ch)
+        dθ_s_ch_leaf = (L1 = (W = fill(T(100), 2, 2),), L2 = (L1 = NP,))
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf gradient keys \(:W,\), got \(\)" AbstractNeuralNetworks.update!(
+            cs_s_ch, θ_s_ch_leaf, dθ_s_ch_leaf, one(T))
+        @test θ_s_ch_leaf.L1.W == ps_s_ch.L1.W
+
+        θ_s_ch_badtype = (L1 = deepcopy(ps_s_ch.L1), L2 = 42)
+        @test_throws r"^ArgumentError: ConcatLayer expects NamedTuple or NetworkParameters for Chain branches in update!" AbstractNeuralNetworks.update!(
+            cs_s_ch, θ_s_ch_badtype, ps_s_ch, one(T))
+        @test θ_s_ch_badtype.L1.W == ps_s_ch.L1.W
+
+        # Parameterless FixedLinear leaf no-op preserved alongside stateful branch
+        cs_lin_fl = ConcatLayer(Linear(2, 2), FixedLinear([-1 1]))
+        θ_lin_fl = (L1 = (W = copy(W1_atom),), L2 = NP)
+        dθ_lin_fl = (L1 = (W = fill(T(2), 2, 2),), L2 = NP)
+        @test AbstractNeuralNetworks.update!(cs_lin_fl, θ_lin_fl, dθ_lin_fl, T(0.5)) ===
+              nothing
+        @test θ_lin_fl.L1.W == W1_atom .+ one(T)
+
+        # Generic custom AbstractLayer leaf validates that gradient holds every key of θ
+        cs_custom = ConcatLayer(Linear(2, 2), _CustomLeafLayer())
+        θ_custom = (L1 = (W = copy(W1_atom),), L2 = (a = T[1.0],))
+        dθ_custom_bad = (L1 = (W = fill(T(100), 2, 2),), L2 = NP)
+        @test_throws r"^ArgumentError: ConcatLayer expects update! leaf gradient keys \(:a,\), got \(\)" AbstractNeuralNetworks.update!(
+            cs_custom, θ_custom, dθ_custom_bad, one(T))
+        @test θ_custom.L1.W == W1_atom
     end
 
     @test_throws r"^DimensionMismatch: ConcatLayer type parameters \(2, 99\) do not match branch dimensions \(2, 7\)" ConcatLayer{

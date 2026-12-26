@@ -84,8 +84,11 @@ function _concat_dims(ls::Tuple)
             "ConcatLayer: branch 1 has input dimension $m, branch $k has input dimension $mk"))
     end
     n = 0
-    for l in ls
-        n = Base.Checked.checked_add(n, Int(output_dimension(l)))
+    for (k, l) in enumerate(ls)
+        nk = Int(output_dimension(l))
+        nk ≥ 0 || throw(ArgumentError(
+            "ConcatLayer branch $k has negative output dimension $nk"))
+        n = Base.Checked.checked_add(n, nk)
     end
     return (m, n)
 end
@@ -95,12 +98,6 @@ end
 @generated _branchkeys(::ConcatLayer{M, N, LT}) where {M, N, LT} = ntuple(
     i -> Symbol("L", i), fieldcount(LT))
 
-@generated _branchkeys_val(::ConcatLayer{M, N, LT}) where {M, N, LT} = :(Val{$(ntuple(
-    i -> Symbol("L", i), fieldcount(LT)))}())
-
-@generated _layerkeys_val(::Chain{LT}) where {LT} = :(Val{$(ntuple(
-    i -> Symbol("L", i), fieldcount(LT)))}())
-
 _empty_params(::AbstractLayer) = NamedTuple()
 _empty_params(c::Chain) = NamedTuple{_layerkeys(c)}(map(_empty_params, layers(c)))
 
@@ -108,17 +105,22 @@ function _has_empty_params(::Union{
         PolynomialLayer, ProductLayer, DictionaryLayer, FixedLinear})
     true
 end
-_has_empty_params(::Union{Dense, MaskedAffine}) = false
 _has_empty_params(c::Chain) = all(_has_empty_params, layers(c))
 _has_empty_params(c::ConcatLayer) = all(_has_empty_params, layers(c))
 _has_empty_params(::AbstractLayer) = false
 
-function _extract_named_tuple(::Val{KS}, ps::NamedTuple{PK},
+function _check_named_tuple_keys(::Val{KS}, ps::NamedTuple{PK},
         role::AbstractString) where {KS, PK}
     if length(PK) != length(KS) || !all(k -> k in PK, KS)
         throw(ArgumentError(
             "ConcatLayer expects $role keys $KS, got $PK"))
     end
+    return nothing
+end
+
+function _extract_named_tuple(ks::Val{KS}, ps::NamedTuple,
+        role::AbstractString) where {KS}
+    _check_named_tuple_keys(ks, ps, role)
     return values(NamedTuple{KS}(ps))
 end
 
@@ -130,7 +132,7 @@ function (layer::ConcatLayer{M})(x::AbstractVector, ps::NamedTuple) where {M}
             "ConcatLayer has branches that require parameter keys and cannot be evaluated with empty parameters"))
         map(_empty_params, layer.layers)
     else
-        _extract_named_tuple(_branchkeys_val(layer), ps, "branch parameter")
+        _extract_named_tuple(Val(_branchkeys(layer)), ps, "branch parameter")
     end
     ys = map((l, p) -> l(x, p), layer.layers, bps)
     return vcat(ys...)
@@ -154,11 +156,34 @@ _unwrap_branch_params(p::NamedTuple) = p
     return :(tuple($(exprs...)))
 end
 
-_prepare_update(::AbstractLayer, θ, dθ) = θ => dθ
+_leaf_param_keys(::Dense{M, N, true}) where {M, N} = Val((:W, :b))
+_leaf_param_keys(::Dense{M, N, false}) where {M, N} = Val((:W,))
+_leaf_param_keys(::MaskedAffine{M, N, true}) where {M, N} = Val((:w, :b))
+_leaf_param_keys(::MaskedAffine{M, N, false}) where {M, N} = Val((:w,))
 
-function _prepare_update(::ConcatLayer, θ, dθ)
+function _prepare_update(::AbstractLayer, θ, dθ)
     throw(ArgumentError(
         "ConcatLayer expects NamedTuple parameters and gradients in update!"))
+end
+
+function _prepare_update(::Chain, θ, dθ)
+    throw(ArgumentError(
+        "ConcatLayer expects NamedTuple or NetworkParameters for Chain branches in update!"))
+end
+
+function _prepare_update(::AbstractLayer, θ::NamedTuple{TK},
+        dθ::NamedTuple{DK}) where {TK, DK}
+    all(k -> k in DK, TK) || throw(ArgumentError(
+        "ConcatLayer expects update! leaf gradient keys $TK, got $DK"))
+    return θ => dθ
+end
+
+function _prepare_update(
+        layer::Union{Dense, MaskedAffine}, θ::NamedTuple, dθ::NamedTuple)
+    ks = _leaf_param_keys(layer)
+    _check_named_tuple_keys(ks, θ, "update! leaf parameter")
+    _check_named_tuple_keys(ks, dθ, "update! leaf gradient")
+    return θ => dθ
 end
 
 function _prepare_update(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple)
@@ -167,7 +192,7 @@ function _prepare_update(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple)
         throw(ArgumentError(
             "ConcatLayer has branches that require parameter keys and cannot run update! with empty parameters"))
     end
-    ks = _branchkeys_val(layer)
+    ks = Val(_branchkeys(layer))
     bθs = _extract_named_tuple(ks, θ, "update! branch parameter")
     bdθs = _extract_named_tuple(ks, dθ, "update! branch gradient")
     return _prepare_branches(layer.layers, bθs, bdθs)
@@ -176,7 +201,7 @@ end
 function _prepare_update(
         c::Chain, θ::Union{NetworkParameters, NamedTuple},
         dθ::Union{NetworkParameters, NamedTuple})
-    ks = _layerkeys_val(c)
+    ks = Val(_layerkeys(c))
     bθs = _extract_named_tuple(ks, _unwrap_branch_params(θ), "update! Chain parameter")
     bdθs = _extract_named_tuple(ks, _unwrap_branch_params(dθ), "update! Chain gradient")
     return _prepare_branches(layers(c), bθs, bdθs)
