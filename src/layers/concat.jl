@@ -11,7 +11,7 @@ The constructor throws an `ArgumentError` for zero branches or an empty `Chain` 
 `DimensionMismatch` when two branches disagree on `input_dimension`; the layer throws a
 `DimensionMismatch` for an input whose length is not `M`.
 
-When every branch is parameterless, [`parameterlength`](@ref) returns `0`,
+When every branch is parameterless, `parameterlength` returns `0`,
 [`initialparameters`](@ref) returns `NamedTuple()`, and `update!` is a no-op returning `nothing`.
 When at least one branch carries parameters, [`initialparameters`](@ref) returns a `NamedTuple`
 keyed `:L1, :L2, …` holding each branch's parameters, and `update!` updates every branch in place.
@@ -117,9 +117,8 @@ function update!(layer::ConcatLayer, θ::NamedTuple, dθ::NamedTuple, η::Abstra
         "ConcatLayer update! expects $(length(layer.layers)) branch parameter entries, got $(length(θ))"))
     length(dθ) == length(layer.layers) || throw(ArgumentError(
         "ConcatLayer update! expects $(length(layer.layers)) branch gradient entries, got $(length(dθ))"))
-    for (l, bθ, bdθ) in zip(layer.layers, values(θ), values(dθ))
-        _update_branch!(l, bθ, bdθ, η)
-    end
+    foreach((l, bθ, bdθ) -> _update_branch!(l, bθ, bdθ, η),
+        layer.layers, values(θ), values(dθ))
     return nothing
 end
 

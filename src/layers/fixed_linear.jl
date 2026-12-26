@@ -14,7 +14,7 @@ through every column of `W` under IEEE rules (including exact zero entries, wher
 
 The constructor throws an `ArgumentError` for an empty `W` and a `DimensionMismatch` when `b`
 does not have length `N`; the layer throws a `DimensionMismatch` for an input whose length is
-not `M`. The parameters are `NamedTuple()`, [`parameterlength`](@ref) returns `0`, and `update!`
+not `M`. The parameters are `NamedTuple()`, `parameterlength` returns `0`, and `update!`
 is a no-op returning `nothing`.
 
 # Examples
