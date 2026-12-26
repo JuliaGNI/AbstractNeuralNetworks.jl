@@ -118,7 +118,8 @@ end
         @test_throws r"^ArgumentError: ProductLayer needs every index" ProductLayer(3; pairs)
     end
     for pairs in ([(true, 2)], [(1, true)], [(false, 2)])
-        @test_throws r"^ArgumentError: ProductLayer needs every index" ProductLayer(2; pairs)
+        @test_throws r"^ArgumentError: ProductLayer needs every index of `pairs` to be an integer in 1:2 \(not Bool\)" ProductLayer(
+            2; pairs)
     end
     for pairs in ([(1,)], [(1, 2, 3)], [[1, 2]], ((1, 2),))
         @test_throws r"^ArgumentError: ProductLayer needs `pairs` as a vector of pairs" ProductLayer(
@@ -164,7 +165,7 @@ end
             2, ops; channels)
     end
     for channels in ((true, 2), (1, true), (false, 2))
-        @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1" DictionaryLayer(
+        @test_throws r"^ArgumentError: DictionaryLayer needs every channel to be an integer ≥ 1 \(not Bool\)" DictionaryLayer(
             2, (sin, cos); channels)
     end
     @test DictionaryLayer(Int32(2), (sin, cos)) isa DictionaryLayer{2, 2}

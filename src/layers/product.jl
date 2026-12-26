@@ -9,9 +9,9 @@ products ``x_i x_j`` of the given `pairs`, in their order:
 `pairs` is a vector of index pairs `(i, j)`. With `pairs = nothing`, the pairs are every `(i, j)`
 with `1 ≤ i < j ≤ m`, in lexicographic order, so the default holds no square; an explicit `(i, i)`
 gives the square ``x_i^2``, and an empty vector gives the identity. The constructor throws an
-`ArgumentError` unless `m ≥ 1`, `pairs` is a vector of 2-tuples and every index is an integer in
-`1:m`; the layer throws a `DimensionMismatch` for an input whose length is not `m`. The
-parameters are `NamedTuple()`.
+`ArgumentError` unless `m ≥ 1`, `pairs` is a vector of 2-tuples and every index is a non-`Bool`
+integer in `1:m`; the layer throws a `DimensionMismatch` for an input whose length is not `m`.
+The parameters are `NamedTuple()`.
 
 # Examples
 
@@ -40,7 +40,7 @@ function ProductLayer(m::Integer; pairs = nothing)
         pairs isa AbstractVector && all(p -> p isa Tuple{Any, Any}, pairs) ||
             throw(ArgumentError("ProductLayer needs `pairs` as a vector of pairs (i, j)"))
         all(p -> _is_index(p[1], m) && _is_index(p[2], m), pairs) || throw(ArgumentError(
-            "ProductLayer needs every index of `pairs` to be an integer in 1:$m"))
+            "ProductLayer needs every index of `pairs` to be an integer in 1:$m (not Bool)"))
         Vector{Tuple{Int, Int}}(pairs)
     end
     return ProductLayer{Int(m), Int(m) + length(_pairs)}(_pairs)
