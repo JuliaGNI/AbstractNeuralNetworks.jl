@@ -45,6 +45,7 @@ output_dimension(c::Chain) = output_dimension(c.layers[end])
 
 Base.isequal(c1::Chain, c2::Chain) = isequal(layers(c1), layers(c2))
 Base.:(==)(c1::Chain, c2::Chain) = (layers(c1) == layers(c2))
+Base.hash(c::Chain, h::UInt) = hash(layers(c), hash(:Chain, h))
 
 # `x` is deliberately untyped, matching the `ps::NetworkParameters` method below:
 # a chain applies whatever its layers accept, and it is the layers that should say what that is.
